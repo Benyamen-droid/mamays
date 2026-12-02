@@ -24,6 +24,6 @@ window.MAMAYS_CONFIG = {
   // del correo lleva aquí. Vacío = usa la «Site URL» de Supabase. (El CÓDIGO del correo funciona siempre.)
   webUrl: '',
   // Las mamás ingresan con su CELULAR: su cuenta usa este correo del equipo + "+cel<número>" (no se le envía nada).
-  correoMamas: 'mamays2005@gmail.com',
+  correoMamas: 'mamayspuno@gmail.com',
   mercadoPagoPublicKey: '',
 }
