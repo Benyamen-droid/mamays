@@ -1,7 +1,7 @@
 {
   "name": "mamays",
   "private": true,
-  "version": "2.6.0",
+  "version": "3.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
@@ -9,12 +9,18 @@
     "preview": "vite preview --host",
     "android:prepare": "npm run build && node scripts/android-prepare.mjs",
     "android:open": "npx cap open android",
-    "build:demo": "vite build --config vite.demo.config.ts"
+    "build:nube": "vite build -c vite.nube.config.ts",
+    "build:demo": "vite build --config vite.demo.config.ts",
+    "fotos": "node scripts/descargar-fotos.mjs",
+    "prebuild": "node scripts/descargar-fotos.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/core": "^7.6.11",
     "@capacitor/geolocation": "^7.1.8",
+    "@capacitor/local-notifications": "^7.0.7",
+    "@fontsource/baloo-2": "^5.3.0",
+    "@fontsource/caveat": "^5.3.0",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/playfair-display": "^5.3.0",
     "@fontsource/poppins": "^5.3.0",

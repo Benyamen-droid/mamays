@@ -133,3 +133,18 @@ export function expValida(exp: string, now = new Date()) {
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/* ---------- Acceso de las mamás con su CELULAR ----------
+   Supabase pide un correo para cada cuenta. La mamá solo escribe su celular y su contraseña;
+   por dentro se usa un correo interno: el correo del equipo con "+cel" y el número
+   (ej. mamays2005+cel951234567@gmail.com). Con "Confirm email" apagado no se envía nada a ese correo.
+   Se cambia en public/config.js → correoMamas. */
+export function correoDeCelular(cel: string) {
+  const base = ((typeof window !== 'undefined' && window.MAMAYS_CONFIG?.correoMamas) || 'mamays2005@gmail.com').trim().toLowerCase()
+  const [usuario, dominio] = base.split('@')
+  return `${usuario}+cel${cel.replace(/\D/g, '').slice(-9)}@${dominio}`
+}
+/** ¿Es un correo interno creado a partir de un celular? */
+export const esCorreoDeCelular = (email: string) => /\+cel9\d{8}@/i.test(email ?? '')
+/** Lo que la persona escribió en «Celular o correo» → el correo con el que se ingresa */
+export const correoParaIngresar = (texto: string) => (texto.includes('@') ? texto.trim() : correoDeCelular(texto))

@@ -5,20 +5,24 @@
  */
 import type { Api, ImageKind } from './api'
 import type {
-  AdminDatos, AdminPedido, AppNotification, Dish, DishView, Extra, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput,
-  PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput,
-} from '../lib/types'
+  AdminDatos, AdminPedido, AppNotification, CierreModo, InteraccionTipo, Reputacion, Dish, DishView, Extra, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput,
+  PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto } from '../lib/types'
 import { blobToDataUrl, codigoPedido, expValida, luhn, sleep, uid } from '../lib/format'
 import { MOTIVOS_PAGO, RESERVA_MINUTOS, ZONA_COORDS } from '../lib/constants'
 import { kitchenArt } from './demoArt'
-import { PHOTOS, photoUrl, type RealPhoto } from './realPhotos'
+import { PHOTOS, aFotoLocal, photoUrl, type RealPhoto } from './realPhotos'
+import { ahoraConfiable, sincronizarReloj } from '../lib/reloj'
 
 interface UserRow { profile: Profile; password: string }
 type Ledger = PointsEntry & { user_id: string }
 type Canje = Redemption & { user_id: string }
+type CRating = { id: string; order_id: string; mamita_id: string; comensal_id: string; rating: number; body: string; created_at: string }
+type Interaccion = { id: number; user_id: string | null; tipo: string; ref_id: string | null; detalle: Record<string, unknown>; created_at: string }
 interface DB {
   v: number
-  config: { comision_pct: number }
+  config: { comision_pct: number; cierre_modo: CierreModo; hora_cierre: string; comision_plato: number; contacto: Contacto }
+  comensalRatings: CRating[]
+  interactions: Interaccion[]
   points: Ledger[]
   redemptions: Canje[]
   users: UserRow[]
@@ -33,7 +37,7 @@ interface DB {
 // Los datos del modo demo se guardan SIEMPRE con la misma clave: al actualizar la app se MIGRAN, no se borran
 const KEY = 'mamays-demo'
 const LEGACY_KEYS = ['mamays-demo-v5', 'mamays-demo-v4']
-const DB_V = 7
+const DB_V = 8
 
 const mesLima = (ms: number) => new Date(ms - 5 * 3600_000).toISOString().slice(0, 7)
 const nombreCorto = (n: string) => { const [a, b] = n.trim().split(/\s+/); return b ? `${a} ${b[0]}.` : a }
@@ -90,7 +94,11 @@ function migrate(raw: unknown): DB | null {
   }
   db.reviews = db.reviews ?? []; db.points = db.points ?? []; db.redemptions = db.redemptions ?? []
   db.favorites = db.favorites ?? {}; db.notifications = db.notifications ?? []
-  db.config = db.config ?? { comision_pct: 2 }
+  db.config = Object.assign({ comision_pct: 2, cierre_modo: 'automatico', hora_cierre: '10:00', comision_plato: 3, contacto: { whatsapp: '', horario: '', nombre: '' } }, db.config ?? {})
+  db.comensalRatings = db.comensalRatings ?? []; db.interactions = db.interactions ?? []
+  // v2.8: las fotos de ejemplo ahora van dentro de la app
+  for (const d of db.dishes) d.photos = (d.photos ?? []).map(aFotoLocal)
+  for (const o of db.orders) for (const i of o.items ?? []) if (i.photo) i.photo = aFotoLocal(i.photo)
   if (!db.users.some((u) => u.profile.role === 'admin')) {
     db.users.push({ profile: blankProfile({ role: 'admin', full_name: 'Administrador MAMAYS', email: 'admin@demo.pe', onboarded: true }), password: 'demo123' })
   }
@@ -105,7 +113,7 @@ function blankProfile(p: Partial<Profile>): Profile {
     id: uid(), role: 'comensal', full_name: '', email: '', phone: '', zone: 'Puno Centro', address: '',
     allergies: [], other_allergies: '', preferences: '', avoid_foods: '', public_zone_label: '', bio: '',
     home_description: '', show_home: false, home_photos: [], avatar_url: '', yape_name: '', yape_phone: '',
-    lat: null, lng: null, home_lat: null, home_lng: null, onboarded: false, ...p,
+    lat: null, lng: null, home_lat: null, home_lng: null, house_rules: [], onboarded: false, bienvenida_vista: false, plin_name: '', plin_phone: '', ...p,
   }
 }
 
@@ -113,7 +121,7 @@ function seed(): DB {
   const now = new Date()
   const iso = (msAgo = 0) => new Date(now.getTime() - msAgo).toISOString()
   const mk = (p: Partial<Profile>, email: string): UserRow => ({
-    profile: blankProfile({ ...p, email, role: p.role ?? 'mamita', onboarded: true }),
+    profile: blankProfile({ ...p, email, role: p.role ?? 'mamita', onboarded: true, bienvenida_vista: true }),
     password: 'demo123',
   })
   const jitter = (z: string, k: number): [number, number] => {
@@ -268,7 +276,7 @@ function seed(): DB {
         status, mode, payment_method, subtotal, delivery_cost, total, discount: 0, coupon_id: null, items, guests: mode === 'en_casa' ? (c.tipo === 'familia' ? 3 : 1) : 1,
         delivery_address: mode === 'delivery' ? 'Dirección de ejemplo' : '', pickup_address: mode === 'delivery' ? '' : m.address,
         payment_id: '', payment_detail: '', paid_at: null, rating: status === 'entregado' && rnd() < 0.6 ? (rnd() < 0.75 ? 5 : 4) : null, review: '',
-        comision: status === 'entregado' ? Math.round(subtotal * 2) / 100 : null, history: [{ status, at: at.toISOString() }], created_at: at.toISOString(),
+        comision: status === 'entregado' ? Math.min(subtotal, 3 * items.reduce((a, i) => a + i.qty, 0)) : null, history: [{ status, at: at.toISOString() }], created_at: at.toISOString(),
         terms_accepted_at: mode === 'en_casa' ? at.toISOString() : null, receiver_name: c.n, receiver_phone: '' })
       if (status === 'entregado') {
         points.push({ id: uid(), user_id: c.user.profile.id, delta: Math.floor(total), reason: 'compra', detail: 'Pedido entregado', order_id: id, created_at: at.toISOString() },
@@ -277,6 +285,31 @@ function seed(): DB {
     }
   }
   const admin = mk({ role: 'admin', full_name: 'Administrador MAMAYS', zone: 'Puno Centro' }, 'admin@demo.pe')
+  // Normas de la casa de las mamitas que reciben comensales en su hogar
+  mamitas[1].profile.house_rules = ['No ensuciar la mesa ni el piso', 'No tocar los objetos ni adornos de la casa', 'Lavarse las manos al llegar', 'Respetar el horario acordado', 'No fumar ni traer bebidas alcohólicas']
+  mamitas[3].profile.house_rules = ['Quitarse los zapatos en la entrada', 'No ingresar a la cocina sin permiso', 'Cuidar a los niños que vengan contigo', 'Avisar si llegas tarde']
+  // Calificaciones de las mamitas a los comensales (tenedores)
+  const comensalRatings: CRating[] = orders.filter((o) => o.status === 'entregado' && (rnd() < 0.55 || o.comensal_id === cp.id)).map((o) => ({
+    id: uid(), order_id: o.id, mamita_id: o.mamita_id, comensal_id: o.comensal_id, created_at: o.created_at, body: '',
+    rating: o.comensal_name === 'Edwin Choque' ? 2 + Math.floor(rnd() * 2) : o.comensal_name === 'Nayeli Coaquira' ? 3 : 4 + (rnd() < 0.6 ? 1 : 0),
+  }))
+
+  // Calificaciones en ollitas del historial: cada cocina con su propio nivel (alto, medio…)
+  const notas: Record<string, number[]> = { [juana]: [5, 5, 5, 4, 5, 4], [teo]: [5, 4, 5, 5, 4, 4], [marta]: [4, 3, 3, 4, 2, 3], [elena]: [5, 4, 3, 4, 5, 4] }
+  const frases = ['Riquísimo, como en casa', 'Buena sazón', 'Llegó calientito', 'Porción generosa', 'Le faltó sal', 'Demoró un poco', '']
+  for (const o of orders) {
+    if (!o.rating || o.comensal_id === cp.id || o.comensal_id.startsWith('historial-')) continue
+    const lista = notas[o.mamita_id] ?? [4]
+    const r = lista[Math.floor(rnd() * lista.length)]
+    o.rating = r
+    const autor = { id: o.comensal_id, full_name: o.comensal_name } as Profile
+    const body = rnd() < 0.35 ? frases[Math.floor(rnd() * frases.length)] : ''
+    reviews.push(rv('mamita', null, o.mamita_id, r, body, autor, { order_id: o.id, created_at: o.created_at }))
+    for (const it of o.items) {
+      const dish = dishes.find((x) => x.id === it.dish_id) ?? null
+      reviews.push(rv('dish', dish, o.mamita_id, Math.max(1, Math.min(5, r + (rnd() < 0.2 ? -1 : rnd() < 0.15 ? 1 : 0))), '', autor, { order_id: o.id, created_at: o.created_at }))
+    }
+  }
 
   points.push({ id: uid(), user_id: cp.id, delta: 12, reason: 'compra', detail: 'Pedido MAM-4069714', order_id: orders[0].id, created_at: ayer },
     { id: uid(), user_id: cp.id, delta: 20, reason: 'primera_compra', detail: 'Bono de primera compra', order_id: orders[0].id, created_at: ayer },
@@ -284,7 +317,21 @@ function seed(): DB {
     { id: uid(), user_id: juana, delta: 12, reason: 'venta', detail: 'Venta MAM-4069714', order_id: orders[0].id, created_at: ayer },
     { id: uid(), user_id: juana, delta: 10, reason: 'cinco_estrellas', detail: '★5 en el pedido MAM-4069714', order_id: orders[0].id, created_at: ayer })
 
-  return { v: DB_V, users: [...mamitas, comensal, ...clientes.map((c) => c.user), admin], dishes, orders, notifications: [], favorites: {}, reviews, points, redemptions: [], config: { comision_pct: 2 }, session: null }
+  // Interacciones del historial (lo que en Supabase guardan los disparadores de la tabla interactions)
+  const inter: Interaccion[] = []
+  const ev = (user_id: string, tipo: string, ref_id: string, at: string, detalle: Record<string, unknown> = {}) => inter.push({ id: 0, user_id, tipo, ref_id, detalle, created_at: at })
+  for (const o of orders) {
+    const t0 = +new Date(o.created_at)
+    ev(o.comensal_id, 'ver_plato', o.items[0].dish_id, new Date(t0 - 240_000).toISOString())
+    ev(o.comensal_id, 'agregar_carrito', o.items[0].dish_id, new Date(t0 - 120_000).toISOString())
+    ev(o.comensal_id, 'pedido_creado', o.id, o.created_at, { codigo: o.code, modalidad: o.mode, pago: o.payment_method })
+    if (o.status !== 'expirado') ev(o.mamita_id, `pedido_${o.status}`, o.id, new Date(t0 + 3_600_000).toISOString(), { codigo: o.code })
+  }
+  for (const r of reviews) if (r.rating != null) ev(r.author_id, `calificacion_${r.kind}`, r.kind === 'dish' ? r.dish_id! : r.mamita_id, r.created_at, { valor: r.rating })
+  for (const r of comensalRatings) ev(r.mamita_id, 'calificacion_comensal', r.comensal_id, r.created_at, { tenedores: r.rating })
+  const interactions = inter.sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 2500).map((x, i, arr) => ({ ...x, id: arr.length - i }))
+
+  return { v: DB_V, users: [...mamitas, comensal, ...clientes.map((c) => c.user), admin], dishes, orders, notifications: [], favorites: {}, reviews, points, redemptions: [], config: { comision_pct: 2, cierre_modo: 'automatico', hora_cierre: '10:00', comision_plato: 3, contacto: { whatsapp: '', horario: '', nombre: '' } }, comensalRatings, interactions, session: null }
 }
 
 export class LocalApi implements Api {
@@ -306,12 +353,36 @@ export class LocalApi implements Api {
       }
     } catch { db = null }
     this.db = db ?? seed()
+    void sincronizarReloj()
+    // Tiempo real en el modo demo: si otra pestaña/ventana de la app cambia algo (por ejemplo, la mamita
+    // marca “salió”), esta se entera AL INSTANTE (evento storage del navegador) y avisa a la pantalla.
+    window.addEventListener('storage', (e) => {
+      if (e.key !== KEY || !e.newValue) return
+      try { const d = migrate(JSON.parse(e.newValue)); if (d) { this.db = d; this.avisarCambio() } } catch { /* */ }
+    })
     try {
       localStorage.setItem(KEY, JSON.stringify(this.db))
       for (const k of LEGACY_KEYS) localStorage.removeItem(k)
     } catch { /* sin almacenamiento: funciona en memoria */ }
   }
 
+  private oyentes = new Set<() => void>()
+  private esperaCambio: ReturnType<typeof setTimeout> | undefined
+  private avisarCambio() {
+    clearTimeout(this.esperaCambio)
+    this.esperaCambio = setTimeout(() => this.oyentes.forEach((f) => f()), 60)
+  }
+  /** Avisa cuando llegan datos nuevos desde otra sesión (notificaciones, estados de pedidos…) */
+  suscribirCambios(cb: () => void) { this.oyentes.add(cb); return () => { this.oyentes.delete(cb) } }
+  /** Sesión de ESTA pestaña (así, en la demo, la mamita y el comensal pueden estar abiertos a la vez) */
+  private get sesion(): string | null {
+    try { const s = sessionStorage.getItem('mamays-sesion'); if (s !== null) return s || null } catch { /* */ }
+    return this.db.session
+  }
+  private set sesion(id: string | null) {
+    this.db.session = id
+    try { sessionStorage.setItem('mamays-sesion', id ?? '') } catch { /* */ }
+  }
   private save() {
     try { localStorage.setItem(KEY, JSON.stringify(this.db)) }
     catch (e) {
@@ -322,22 +393,40 @@ export class LocalApi implements Api {
   }
   private delay<T>(v: T, ms = 120): Promise<T> { return new Promise((r) => setTimeout(() => r(structuredClone(v)), ms)) }
   private me(): Profile {
-    const u = this.db.users.find((x) => x.profile.id === this.db.session)
+    const u = this.db.users.find((x) => x.profile.id === this.sesion)
     if (!u) throw new Error('NO_AUTENTICADO')
     return u.profile
   }
-  private notify(user_id: string, title: string, body: string, order_id: string | null) {
-    this.db.notifications.unshift({ id: uid(), user_id, title, body, order_id, read: false, created_at: new Date().toISOString() })
+  private notify(user_id: string, title: string, body: string, order_id: string | null, kind = '') {
+    this.db.notifications.unshift({ id: uid(), user_id, title, body, order_id, read: false, created_at: new Date().toISOString(), kind })
   }
   private expire() {
     const now = Date.now()
+    // A la hora de cierre, las reservas sin pagar se liberan (no se puede empezar a pagar después de las 10:00).
+    // Solo sigue la que tiene un pago YA EN CURSO (verificación del banco iniciada antes del cierre).
+    const cerrado = !this.abierto()
     for (const o of this.db.orders) {
-      if (o.status === 'reservado' && o.reserved_until && new Date(o.reserved_until).getTime() < now) {
+      const vencida = o.reserved_until && new Date(o.reserved_until).getTime() < now
+      if (o.status === 'reservado' && (vencida || (cerrado && !this.challenges.has(o.id)))) {
         o.status = 'expirado'
         o.history.push({ status: 'expirado', at: new Date().toISOString() })
         this.devolverCupon(o)
       }
     }
+  }
+  /** Cierre de pedidos en hora de Perú (UTC−5). En modo demo no hay servidor propio: se usa la hora de internet
+   *  (o, sin internet, la más avanzada que ya vio el celular), nunca la que el usuario ponga a mano. */
+  private abierto() {
+    const c = this.db.config
+    if (c.cierre_modo === 'abierto') return true
+    if (c.cierre_modo === 'cerrado') return false
+    const hhmmss = new Date(ahoraConfiable() - 5 * 3600_000).toISOString().slice(11, 19)
+    return hhmmss < (c.hora_cierre.length === 5 ? c.hora_cierre + ':00' : c.hora_cierre)
+  }
+  private log(user_id: string | null, tipo: string, ref_id: string | null = null, detalle: Record<string, unknown> = {}) {
+    const ult = this.db.interactions[0]?.id ?? 0
+    this.db.interactions.unshift({ id: ult + 1, user_id, tipo, ref_id, detalle, created_at: new Date().toISOString() })
+    if (this.db.interactions.length > 3000) this.db.interactions.length = 3000
   }
   private devolverCupon(o: Order) {
     const c = this.db.redemptions.find((r) => r.id === o.coupon_id && r.status === 'usado')
@@ -388,18 +477,18 @@ export class LocalApi implements Api {
     return {
       id: p.id, full_name: p.full_name, zone: p.zone, public_zone_label: p.public_zone_label, bio: p.bio,
       home_description: p.show_home ? p.home_description : '', home_photos: p.show_home ? p.home_photos : [],
-      avatar_url: p.avatar_url, yape_name: p.yape_name, yape_phone: p.yape_phone, lat: p.lat, lng: p.lng,
+      avatar_url: p.avatar_url, yape_name: p.yape_name, yape_phone: p.yape_phone, plin_name: p.plin_name ?? '', plin_phone: p.plin_phone ?? '', lat: p.lat, lng: p.lng, house_rules: p.house_rules ?? [],
       rating: this.avg(r), rating_count: r.length,
       dish_count: this.db.dishes.filter((d) => d.mamita_id === p.id && !d.paused).length,
     }
   }
 
   // ---------- Sesión ----------
-  async currentProfile() { const u = this.db.users.find((x) => x.profile.id === this.db.session); return this.delay(u ? u.profile : null, 0) }
+  async currentProfile() { const u = this.db.users.find((x) => x.profile.id === this.sesion); return this.delay(u ? u.profile : null, 0) }
   async signIn(email: string, password: string) {
     const u = this.db.users.find((x) => x.profile.email.toLowerCase() === email.trim().toLowerCase())
     if (!u || u.password !== password) throw new Error('Invalid login credentials')
-    this.db.session = u.profile.id; this.save()
+    this.sesion = u.profile.id; this.save()
     return this.delay(u.profile)
   }
   async signUp(input: SignUpInput) {
@@ -411,10 +500,26 @@ export class LocalApi implements Api {
     const [la, ln] = ZONA_COORDS[profile.zone] ?? ZONA_COORDS['Puno Centro']
     if (profile.role === 'mamita') { profile.lat = la; profile.lng = ln }
     this.db.users.push({ profile, password: input.password })
-    this.db.session = profile.id; this.save()
+    this.sesion = profile.id; this.save()
     return this.delay({ profile, needsConfirmation: false })
   }
-  async signOut() { this.db.session = null; this.save() }
+  async signOut() { this.sesion = null; this.save() }
+  // Demo: el código de recuperación siempre es 123456 (no se envían correos)
+  private recuperando: string | null = null
+  async verificarCodigoRecuperacion(email: string, codigo: string) {
+    const u = this.db.users.find((x) => x.profile.email === email.trim().toLowerCase())
+    if (!u || codigo.replace(/\D/g, '') !== '123456') throw new Error('CODIGO_INVALIDO')
+    this.recuperando = u.profile.id
+    return this.delay(undefined, 200)
+  }
+  async cambiarContrasena(nueva: string) {
+    const id = this.recuperando ?? this.sesion
+    const u = this.db.users.find((x) => x.profile.id === id)
+    if (!u) throw new Error('SIN_SESION_RECUPERACION')
+    if (nueva.length < 6) throw new Error('Password should be at least 6 characters')
+    u.password = nueva; this.recuperando = null; this.sesion = u.profile.id; this.save()
+    return this.delay(u.profile)
+  }
   async resetPassword(email: string) {
     if (!this.db.users.some((x) => x.profile.email === email.trim().toLowerCase())) return this.delay(undefined, 300)
     return this.delay(undefined, 300) // en modo demo no se envían correos
@@ -423,6 +528,11 @@ export class LocalApi implements Api {
     const me = this.me()
     const { id: _i, role: _r, email: _e, ...rest } = patch
     void _i; void _r; void _e
+    if (rest.house_rules) {
+      const r = rest.house_rules.map((x) => x.trim()).filter(Boolean)
+      if (r.length > 12 || r.some((x) => x.length < 3 || x.length > 120)) throw new Error('NORMAS_INVALIDAS')
+      rest.house_rules = r
+    }
     Object.assign(me, rest)
     if (me.role === 'mamita' && patch.zone && (me.lat == null || patch.zone)) {
       const [la, ln] = ZONA_COORDS[me.zone] ?? ZONA_COORDS['Puno Centro']; me.lat = la; me.lng = ln
@@ -453,7 +563,8 @@ export class LocalApi implements Api {
         allergens: [], tags: [], delivery_mode: 'ambos', delivery_cost: null, available_from: '11:30', available_to: '15:00',
         conservation: '', photos: [], paused: false, extras: [], dine_in: false, created_at: new Date().toISOString() }
       this.db.dishes.unshift(d)
-    }
+      this.log(me.id, 'plato_publicado', d.id, { nombre: input.name, precio: input.price })
+    } else if (input.paused !== undefined && input.paused !== d.paused) this.log(me.id, input.paused ? 'plato_pausado' : 'plato_activado', d.id)
     const dish: Dish = d
     Object.assign(dish, input, { mamita_id: me.id, delivery_cost: input.delivery_mode === 'recojo' ? null : input.delivery_cost ?? dish.delivery_cost })
     this.save(); return this.delay(dish)
@@ -477,7 +588,7 @@ export class LocalApi implements Api {
     if (groups.length > 5) throw new Error('DEMASIADAS_MAMITAS')
     if (new Set(groups.map((g) => g.mamita_id)).size !== groups.length) throw new Error('MAMITA_REPETIDA')
     if (groups.length > 1 && comun.mode === 'en_casa') throw new Error('EN_CASA_UNA_MAMITA')
-    if (groups.length > 1 && comun.payment_method === 'yape_manual') throw new Error('YAPE_MANUAL_UNA_MAMITA')
+    if (groups.length > 1 && ['yape_manual', 'plin_manual'].includes(comun.payment_method)) throw new Error('YAPE_MANUAL_UNA_MAMITA')
     // todo o nada: si una mamita falla (stock, cierre…), no se crea ningún pedido
     const copia = structuredClone(this.db)
     try {
@@ -496,6 +607,7 @@ export class LocalApi implements Api {
   private crearPedido(input: PlaceOrderInput): string {
     const me = this.me()
     if (me.role !== 'comensal') throw new Error('SOLO_COMENSALES')
+    if (!this.abierto()) throw new Error('PEDIDOS_CERRADOS')
     this.expire()
     const mamita = this.db.users.find((u) => u.profile.id === input.mamita_id && u.profile.role === 'mamita')?.profile
     if (!mamita) throw new Error('MAMITA_NO_EXISTE')
@@ -531,7 +643,7 @@ export class LocalApi implements Api {
       return { dish_id: d.id, dish_name: d.name, unit_price: d.price, qty: l.qty, photo: d.photos[0] ?? '', extras, extras_total: extrasTotal }
     })
     const now = new Date()
-    if (!['yape', 'tarjeta', 'yape_manual', 'efectivo'].includes(input.payment_method)) throw new Error('PAGO_INVALIDO')
+    if (!['yape', 'tarjeta', 'yape_manual', 'plin_manual', 'efectivo'].includes(input.payment_method)) throw new Error('PAGO_INVALIDO')
     const dl = input.delivery_lat ?? null, dg = input.delivery_lng ?? null
     if ((dl == null) !== (dg == null) || (dl != null && !(dl >= -18.6 && dl <= 0.1 && dg! >= -81.5 && dg! <= -68.5))) throw new Error('UBICACION_INVALIDA')
     const status: OrderStatus = input.payment_method === 'efectivo' ? 'enviado' : 'reservado'
@@ -560,6 +672,8 @@ export class LocalApi implements Api {
     }
     this.db.orders.unshift(o)
     if (cupon) { cupon.status = 'usado'; cupon.order_id = o.id; cupon.used_at = now.toISOString() }
+    if (input.mode === 'en_casa') o.house_rules = [...(mamita.house_rules ?? [])]
+    this.log(me.id, 'pedido_creado', o.id, { codigo: o.code, mamita: mamita.id, modalidad: o.mode, pago: o.payment_method, grupo: o.group_id })
     if (status === 'enviado') this.notify(mamita.id, '¡Nuevo pedido!', `${me.full_name} pidió (${o.code}), pago en efectivo.`, o.id)
     return o.id
   }
@@ -569,11 +683,12 @@ export class LocalApi implements Api {
     if (!o) throw new Error('PEDIDO_NO_EXISTE')
     this.expire()
     if (o.status === 'expirado') { this.save(); throw new Error('RESERVA_VENCIDA') }
-    if (o.status !== 'reservado' || o.payment_method !== 'yape_manual') throw new Error('ESTADO_INVALIDO')
+    if (o.status !== 'reservado' || !['yape_manual', 'plin_manual'].includes(o.payment_method)) throw new Error('ESTADO_INVALIDO')
+    if (!this.abierto()) throw new Error('PEDIDOS_CERRADOS')
     if (!ref) throw new Error('FALTA_CONSTANCIA')
     o.voucher_url = ref; o.status = 'enviado'; o.reserved_until = null
     o.history.push({ status: 'enviado', at: new Date().toISOString() })
-    this.notify(o.mamita_id, '¡Nuevo pedido!', `${o.comensal_name} pagó con Yape S/ ${o.total.toFixed(2)} (${o.code}). Revisa la constancia.`, o.id)
+    this.notify(o.mamita_id, '¡Nuevo pedido!', `${o.comensal_name} pagó con ${o.payment_method === 'plin_manual' ? 'Plin' : 'Yape'} S/ ${o.total.toFixed(2)} (${o.code}). Revisa la constancia.`, o.id)
     this.save()
   }
   async listMyOrders() {
@@ -593,8 +708,9 @@ export class LocalApi implements Api {
     if (o.mamita_id === me.id) {
       ok = (o.status === 'enviado' && ['aceptado', 'rechazado'].includes(status))
         || (o.status === 'aceptado' && ['preparando', 'rechazado'].includes(status))
-        || (o.status === 'preparando' && status === (o.mode === 'delivery' ? 'en_camino' : 'listo'))
-        || (['listo', 'en_camino'].includes(o.status) && status === 'entregado')
+        || (o.status === 'preparando' && (status === 'listo' || (o.mode === 'delivery' && status === 'en_camino')))
+        || (o.status === 'listo' && status === (o.mode === 'delivery' ? 'en_camino' : 'entregado'))
+        || (o.status === 'en_camino' && status === 'entregado')
     } else if (o.comensal_id === me.id) {
       ok = ['reservado', 'enviado'].includes(o.status) && status === 'cancelado'
     }
@@ -607,10 +723,11 @@ export class LocalApi implements Api {
       o.pickup_lat = mp?.home_lat ?? mp?.lat ?? null; o.pickup_lng = mp?.home_lng ?? mp?.lng ?? null
     }
     o.history.push({ status, at: new Date().toISOString() })
+    this.log(me.id, `pedido_${status}`, o.id, { codigo: o.code, antes: prev, total: o.total })
     const msg: Partial<Record<OrderStatus, string>> = {
       aceptado: '¡La mamita aceptó tu pedido! Ya verificó tu pago.',
       preparando: 'Tu almuerzo se está preparando con mucho cariño.',
-      listo: o.mode === 'en_casa' ? '¡Tu mesa está lista! La mamita te espera.' : 'Tu pedido está listo para recojo.',
+      listo: o.mode === 'en_casa' ? '¡Tu mesa está lista! La mamita te espera.' : o.mode === 'delivery' ? 'Tu pedido está listo y en un ratito sale hacia tu dirección 🛵' : 'Tu pedido está listo para recojo.',
       en_camino: `Tu almuerzo de ${o.mamita_name} ya salió. Llegará entre 12:30 y 1:30 p. m.`,
       entregado: '¡Buen provecho! Cuéntanos qué tal estuvo.',
       rechazado: `La mamita no pudo aceptar tu pedido. ${reason}`.trim(),
@@ -621,12 +738,16 @@ export class LocalApi implements Api {
       o.aviso_salida_at = o.aviso_salida_at ?? new Date().toISOString()
     }
     if (status === 'cancelado' || status === 'rechazado') this.devolverCupon(o)
-    if (status === 'entregado') { o.comision = Math.round(o.subtotal * this.db.config.comision_pct) / 100; this.abonarMonedasPedido(o) }
+    if (status === 'entregado') { o.comision = Math.min(o.subtotal, Math.round(this.db.config.comision_plato * o.items.reduce((a, i) => a + i.qty, 0) * 100) / 100); this.abonarMonedasPedido(o) }
     if (status === 'cancelado') {
       if (prev === 'enviado') this.notify(o.mamita_id, 'Pedido cancelado', `${o.comensal_name} canceló el pedido ${o.code}.`, o.id)
     } else if (msg[status]) {
-      const t = status.replace('_', ' ')
-      this.notify(o.comensal_id, `${o.code} · ${t.charAt(0).toUpperCase()}${t.slice(1)}`, msg[status]!, o.id)
+      const titulo: Partial<Record<OrderStatus, string>> = {
+        aceptado: '✅ ¡Pedido aceptado!', preparando: '🍲 ¡Tu almuerzo se está cocinando!',
+        listo: o.mode === 'en_casa' ? '🍽️ ¡Tu mesa está lista!' : '🔔 ¡Tu pedido está listo!',
+        en_camino: '🛵 ¡Tu pedido ya salió!', entregado: '🎉 ¡Pedido entregado!', rechazado: '😔 Pedido no aceptado',
+      }
+      this.notify(o.comensal_id, `${titulo[status] ?? ''} · ${o.code}`, msg[status]!, o.id, `estado_${status}`)
     }
     this.save()
   }
@@ -645,6 +766,8 @@ export class LocalApi implements Api {
       ...input.dishes.map((d) => ({ ...base, id: uid(), kind: 'dish' as const, dish_id: d.dish_id, rating: d.rating, body: d.body.slice(0, 500) })))
     o.rating = input.mamita.rating; o.review = input.mamita.body.slice(0, 400)
     this.notify(o.mamita_id, `Nueva calificación ★${o.rating}`, `${o.comensal_name} calificó su pedido ${o.code}.`, o.id)
+    this.log(me.id, 'calificacion_mamita', o.mamita_id, { valor: input.mamita.rating, pedido: o.id })
+    for (const d of input.dishes) this.log(me.id, 'calificacion_dish', d.dish_id, { valor: d.rating, pedido: o.id })
     this.abonar(me.id, 5, 'resena', `Calificaste el pedido ${o.code}`, o.id)
     if (o.rating === 5) this.abonar(o.mamita_id, 10, 'cinco_estrellas', `★5 en el pedido ${o.code}`, o.id)
     this.save()
@@ -665,6 +788,7 @@ export class LocalApi implements Api {
     this.db.reviews.unshift({ id: uid(), kind: 'comment', dish_id: dishId, mamita_id: d.mamita_id, order_id: null, author_id: me.id,
       author_name: me.full_name, rating: null, body: body.trim().slice(0, 500), verified, reply: '', replied_at: null, created_at: new Date().toISOString() })
     this.notify(d.mamita_id, `Nuevo comentario en ${d.name}`, `${me.full_name}: ${body.trim().slice(0, 80)}`, null)
+    this.log(me.id, 'comentario', dishId)
     this.save()
   }
   async deleteComment(id: string) {
@@ -708,6 +832,7 @@ export class LocalApi implements Api {
     const o = this.payableOrder(orderId)
     if ('status' in o && !('code' in o)) return o as PayResult
     const order = o as Order
+    if (!this.abierto()) return { status: 'rejected', message: `Pedidos cerrados: el horario de pedidos cerró a las ${this.db.config.hora_cierre} a. m. Vuelve mañana antes de esa hora.` }
     await sleep(1100)
     if (order.payment_method === 'yape') {
       const phone = (input.phone ?? '').replace(/\D/g, '')
@@ -761,6 +886,74 @@ export class LocalApi implements Api {
     return { status: 'approved' }
   }
 
+  // ---------- Cierre, constancia, tenedores, interacciones ----------
+  async estadoPedidos() {
+    // hora confiable: de internet si hay; si no, la más avanzada ya vista (atrasar el celular no sirve)
+    await Promise.race([sincronizarReloj(), sleep(1500)])
+    const c = this.db.config
+    const t = ahoraConfiable()
+    return this.delay({ ahora: new Date(t).toISOString(), abierto: this.abierto(), modo: c.cierre_modo, hora_cierre: c.hora_cierre,
+      hora_peru: new Date(t - 5 * 3600_000).toISOString().slice(11, 19) }, 0)
+  }
+  async usarConstancia(orderId: string) {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === orderId && x.comensal_id === me.id)
+    if (!o) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.status !== 'reservado' || !['yape', 'yape_manual'].includes(o.payment_method)) throw new Error('ESTADO_INVALIDO')
+    for (const x of this.db.orders) if (x.status === 'reservado' && x.comensal_id === me.id && (x.id === o.id || (o.group_id && x.group_id === o.group_id))) x.payment_method = 'yape_manual'
+    this.save()
+  }
+  async avisarLlegada(orderId: string) {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.mamita_id !== me.id) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.mode !== 'delivery' || o.status !== 'en_camino' || !o.aviso_salida_at) throw new Error('AUN_NO_SALE')
+    if (o.llegada_at) throw new Error('YA_AVISADO')
+    o.llegada_at = new Date().toISOString()
+    this.notify(o.comensal_id, `📍 ¡Tu pedido llegó! · ${o.code}`,
+      `El almuerzo de ${o.mamita_name} ya está en tu dirección${o.delivery_address ? ` (${o.delivery_address})` : ''}. ¡Sal a recibirlo! 🍲`, o.id, 'llegada')
+    this.log(me.id, 'pedido_llegada', o.id, { codigo: o.code })
+    this.save()
+  }
+  async calificarComensal(orderId: string, rating: number, body = '') {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.mamita_id !== me.id) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.status !== 'entregado') throw new Error('AUN_NO_ENTREGADO')
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new Error('VALORACION_INVALIDA')
+    if (this.db.comensalRatings.some((r) => r.order_id === orderId)) throw new Error('YA_VALORADO')
+    this.db.comensalRatings.unshift({ id: uid(), order_id: o.id, mamita_id: me.id, comensal_id: o.comensal_id, rating, body: body.slice(0, 300), created_at: new Date().toISOString() })
+    this.notify(o.comensal_id, `🍴 Te calificaron con ${rating} tenedores`, `${o.mamita_name} calificó tu pedido ${o.code}.`, o.id)
+    this.log(me.id, 'calificacion_comensal', o.comensal_id, { tenedores: rating, pedido: o.id })
+    this.save()
+  }
+  async reputacion(ids: string[]) {
+    const me = this.me()
+    const out: Record<string, Reputacion> = {}
+    for (const id of ids) {
+      if (me.role === 'comensal' && id !== me.id) continue
+      const rs = this.db.comensalRatings.filter((r) => r.comensal_id === id)
+      if (rs.length) out[id] = { promedio: Math.round((rs.reduce((a, r) => a + r.rating, 0) / rs.length) * 10) / 10, total: rs.length }
+    }
+    return this.delay(out, 0)
+  }
+  async misCalificacionesAComensales() {
+    const me = this.me()
+    return this.delay(Object.fromEntries(this.db.comensalRatings.filter((r) => r.mamita_id === me.id).map((r) => [r.order_id, r.rating])), 0)
+  }
+  registrarInteraccion(tipo: InteraccionTipo, ref?: string, detalle: Record<string, unknown> = {}) {
+    try { this.log(this.me().id, tipo, ref ?? null, detalle); this.save() } catch { /* sin sesión */ }
+  }
+  async adminSetCierre(modo: CierreModo, hora?: string) {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    if (!['automatico', 'abierto', 'cerrado'].includes(modo)) throw new Error('MODO_INVALIDO')
+    if (hora != null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) throw new Error('HORA_INVALIDA')
+    this.db.config.cierre_modo = modo
+    if (hora) this.db.config.hora_cierre = hora
+    this.save()
+    return this.estadoPedidos()
+  }
+
   // ---------- Administrador ----------
   async adminDatos(desde: string, hasta: string): Promise<AdminDatos> {
     const me = this.me()
@@ -773,14 +966,17 @@ export class LocalApi implements Api {
       return {
         id: o.id, code: o.code, created_at: o.created_at, status: o.status, mode: o.mode, payment_method: o.payment_method, subtotal: o.subtotal,
         delivery_cost: o.delivery_cost, discount: o.discount ?? 0, total: o.total, guests: o.guests, rating: o.rating, group_id: o.group_id,
-        comision: o.status === 'entregado' ? o.comision ?? Math.round(o.subtotal * pct) / 100 : 0,
+        comision: o.status === 'entregado' ? o.comision ?? Math.min(o.subtotal, this.db.config.comision_plato * o.items.reduce((a, i) => a + i.qty, 0)) : 0,
         comensal_id: o.comensal_id, comensal_name: o.comensal_name, mamita_id: o.mamita_id, mamita_name: o.mamita_name,
         comensal_zone: c?.zone ?? null, comensal_allergies: c?.allergies ?? [], comensal_desde: null,
         items: o.items.map((i) => ({ dish_id: i.dish_id, dish_name: i.dish_name, qty: i.qty, unit_price: i.unit_price, extras_total: i.extras_total ?? 0, category: cat.get(i.dish_id) ?? 'Otros' })),
       }
     })
     const n = (r: string) => this.db.users.filter((u) => u.profile.role === r).length
-    return this.delay({ comision_pct: pct, usuarios: { comensales: n('comensal'), mamitas: n('mamita'), platos: this.db.dishes.filter((d) => !d.paused).length }, pedidos })
+    const interacciones: Record<string, number> = {}
+    for (const x of this.db.interactions) if (x.created_at >= desde && x.created_at < hasta) interacciones[x.tipo] = (interacciones[x.tipo] ?? 0) + 1
+    const cierre = await this.estadoPedidos()
+    return this.delay({ comision_pct: pct, comision_plato: this.db.config.comision_plato, contacto: { ...this.db.config.contacto }, cierre, interacciones, usuarios: { comensales: n('comensal'), mamitas: n('mamita'), platos: this.db.dishes.filter((d) => !d.paused).length }, pedidos })
   }
   async adminSetComision(pct: number) {
     if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
@@ -790,6 +986,30 @@ export class LocalApi implements Api {
     return this.delay(this.db.config.comision_pct)
   }
   async comisionPct() { return this.delay(this.db.config.comision_pct, 0) }
+  async comisionPlato() { return this.delay(this.db.config.comision_plato, 0) }
+  async adminSetComisionPlato(monto: number) {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    if (!(monto >= 0 && monto <= 20)) throw new Error('COMISION_INVALIDA')
+    this.db.config.comision_plato = Math.round(monto * 100) / 100; this.save()
+    return this.delay(this.db.config.comision_plato)
+  }
+  async adminRestablecerClave(dato: string, nueva: string) {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    if (nueva.length < 6) throw new Error('CLAVE_CORTA')
+    const d = dato.trim().toLowerCase()
+    const cel = d.replace(/\D/g, '').slice(-9)
+    const u = d.includes('@') ? this.db.users.find((x) => x.profile.email === d)
+      : this.db.users.find((x) => x.profile.email === `mamays2005+cel${cel}@gmail.com`) ?? this.db.users.find((x) => x.profile.phone === cel)
+    if (!u) throw new Error(d.includes('@') || /^9\d{8}$/.test(cel) ? 'CUENTA_NO_EXISTE' : 'DATO_INVALIDO')
+    u.password = nueva; this.save()
+    return this.delay({ nombre: u.profile.full_name, rol: u.profile.role, ingresa_con: u.profile.email.includes('+cel') ? 'celular' : u.profile.email })
+  }
+  async contacto() { return this.delay({ ...this.db.config.contacto }, 0) }
+  async adminSetContacto(c: Contacto) {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    if (c.whatsapp.length > 20 || c.horario.length > 80 || c.nombre.length > 60) throw new Error('CONTACTO_INVALIDO')
+    this.db.config.contacto = { whatsapp: c.whatsapp.trim(), horario: c.horario.trim(), nombre: c.nombre.trim() }; this.save()
+  }
 
   // ---------- Monedas Mamays ----------
   /** Premio del ranking del mes anterior (top 3: +100, +60, +30). En el servidor lo hace pg_cron. */
@@ -846,6 +1066,7 @@ export class LocalApi implements Api {
       status: r.kind === 'obsequio' ? 'pendiente_entrega' : 'activo', order_id: null, created_at: new Date().toISOString(), used_at: null }
     this.db.redemptions.unshift(c)
     this.abonar(me.id, -r.cost, 'canje', `Canje: ${r.name}`, null)
+    this.log(me.id, 'canje', r.id, { codigo: code })
     this.notify(me.id, `🎁 Canjeaste: ${r.name}`, r.kind === 'obsequio' ? `Código ${code}. Te contactaremos para coordinar la entrega.` : `Código ${code}. Ya puedes usarlo en tu carrito.`, null)
     this.save()
     return this.delay(c)
@@ -869,6 +1090,7 @@ export class LocalApi implements Api {
     const set = new Set(this.db.favorites[me.id] ?? [])
     const on = !set.has(dishId)
     on ? set.add(dishId) : set.delete(dishId)
+    this.log(me.id, on ? 'favorito_agregado' : 'favorito_quitado', dishId)
     this.db.favorites[me.id] = [...set]; this.save()
     return on
   }

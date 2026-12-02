@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { BadgePercent, ChefHat, Download, Lightbulb, ReceiptText, ShoppingBag, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react'
+import { Activity, AlarmClock, BadgePercent, ChefHat, Download, KeyRound, Lightbulb, Phone, ReceiptText, ShoppingBag, TrendingDown, TrendingUp, Users, Wallet } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { useToast } from '../../context/AppContext'
-import type { AdminDatos } from '../../lib/types'
+import type { AdminDatos, CierreModo } from '../../lib/types'
+import { useCierre } from '../../context/Cierre'
 import { analizar, fechaCorta, pedidosCSV } from '../../lib/analitica'
 import { soles } from '../../lib/format'
 import { Button, Eyebrow, Loading, Screen } from '../../components/ui'
@@ -80,8 +81,21 @@ export function AdminPanel() {
   const [datos, setDatos] = useState<AdminDatos | null>(null)
   const [rango, setRango] = useState({ desde: 0, hasta: 0 })
   const [pctNuevo, setPctNuevo] = useState('')
+  const [contacto, setContacto] = useState({ whatsapp: '', horario: '', nombre: '' })
+  const [guardandoContacto, setGuardandoContacto] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [verTabla, setVerTabla] = useState(false)
+  const cierreCtx = useCierre()
+  const [horaNueva, setHoraNueva] = useState('10:00')
+  const [guardandoCierre, setGuardandoCierre] = useState(false)
+  async function guardarCierre(modo: CierreModo, hora?: string) {
+    setGuardandoCierre(true)
+    try {
+      const e = await api.adminSetCierre(modo, hora)
+      toast(modo === 'abierto' ? 'Pedidos abiertos todo el día' : modo === 'cerrado' ? 'Pedidos cerrados ahora para todos' : `Cierre automático a las ${e.hora_cierre} (hora de Perú)`)
+      cierreCtx.refrescar(); load()
+    } catch (er) { toast(mensajeError(er), 'error') } finally { setGuardandoCierre(false) }
+  }
 
   const load = useCallback(async () => {
     const hasta = Date.now() + 86400_000
@@ -89,7 +103,7 @@ export function AdminPanel() {
     setDatos(null)
     try {
       const d = await api.adminDatos(new Date(desde).toISOString(), new Date(hasta).toISOString())
-      setRango({ desde, hasta: Date.now() }); setDatos(d); setPctNuevo(String(d.comision_pct))
+      setRango({ desde, hasta: Date.now() }); setDatos(d); setPctNuevo(String(d.comision_plato ?? 3)); if (d.contacto) setContacto(d.contacto); if (d.cierre) setHoraNueva(d.cierre.hora_cierre.slice(0, 5))
     } catch (e) { toast(mensajeError(e), 'error') }
   }, [dias, toast])
   useEffect(() => { load() }, [load])
@@ -98,8 +112,13 @@ export function AdminPanel() {
   async function guardarComision() {
     const n = Number(pctNuevo.replace(',', '.'))
     setGuardando(true)
-    try { const p = await api.adminSetComision(n); toast(`Comisión actualizada a ${p} %. Se aplica a los próximos pedidos entregados.`); load() }
+    try { const p = await api.adminSetComisionPlato(n); toast(`Comisión actualizada a S/ ${p.toFixed(2)} por plato. Se aplica a los próximos pedidos entregados.`); load() }
     catch (e) { toast(mensajeError(e), 'error') } finally { setGuardando(false) }
+  }
+  async function guardarContacto() {
+    setGuardandoContacto(true)
+    try { await api.adminSetContacto(contacto); toast('Contacto guardado. Las mamás ya lo ven en su guía.'); load() }
+    catch (e) { toast(mensajeError(e), 'error') } finally { setGuardandoContacto(false) }
   }
   function descargar() {
     if (!datos) return
@@ -133,7 +152,7 @@ export function AdminPanel() {
           {tab === 'resumen' && (
             <>
               <section className="rounded-[24px] bg-gradient-to-br from-coral to-guinda p-5 text-white" aria-label="Ingreso de MAMAYS">
-                <div className="text-[12px] font-semibold text-white/85">MAMAYS recibe ({a.kpis.pctComision} % de cada venta de platos)</div>
+                <div className="text-[12px] font-semibold text-white/85">MAMAYS recibe (S/ {a.kpis.comisionPlato} por cada plato vendido)</div>
                 <div className="mt-0.5 text-[38px] font-extrabold leading-none" data-testid="ingreso-mamays">{soles(a.kpis.comision)}</div>
                 <div className="mt-2 text-[12.5px] text-white/90">de {soles(a.kpis.ventasPlatos)} en platos · ingreso neto {soles(a.kpis.neto)} (descuentos de monedas: {soles(a.kpis.descuentos)})</div>
               </section>
@@ -171,15 +190,59 @@ export function AdminPanel() {
                 </Card>
               )}
 
+              {datos.cierre && (
+                <Card titulo="Horario de pedidos" icon={<AlarmClock size={17} className="text-guinda" />}>
+                  <div className={`mb-3 flex items-center gap-2 rounded-2xl px-3 py-2.5 text-[13px] font-bold ${datos.cierre.abierto ? 'bg-[#e8f5ee] text-[#1d6b41]' : 'bg-[#fde8e8] text-[#8f1f1f]'}`} data-testid="estado-cierre">
+                    <span className={`h-2.5 w-2.5 rounded-full ${datos.cierre.abierto ? 'bg-ok' : 'bg-[#C62828]'}`} />
+                    {datos.cierre.abierto ? 'Ahora se reciben pedidos' : 'Ahora los pedidos están cerrados'} · {datos.cierre.hora_peru ? `${datos.cierre.hora_peru.slice(0, 5)} en Perú` : 'hora de Perú'}
+                  </div>
+                  <p className="text-[13px] text-gris">La hora la pone el <b>servidor</b> en hora de Perú (UTC−5): cambiar la hora del celular no sirve para pedir tarde.</p>
+                  <div className="mt-3 space-y-2" role="radiogroup" aria-label="Modo del horario de pedidos">
+                    {([['automatico', 'Automático', `Se cierra solo todos los días a las ${datos.cierre.hora_cierre.slice(0, 5)}`], ['abierto', 'Siempre abierto', 'Sin restricción de hora'], ['cerrado', 'Cerrar ahora', 'Nadie puede pedir hasta que lo vuelvas a abrir']] as [CierreModo, string, string][]).map(([k, t, d]) => (
+                      <button key={k} role="radio" aria-checked={datos.cierre!.modo === k} disabled={guardandoCierre} onClick={() => datos.cierre!.modo !== k && guardarCierre(k)}
+                        className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left ${datos.cierre!.modo === k ? 'border-guinda bg-guinda-50' : 'border-borde bg-white'}`}>
+                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${datos.cierre!.modo === k ? 'border-guinda' : 'border-[#cbb]'}`}>{datos.cierre!.modo === k && <span className="h-2.5 w-2.5 rounded-full bg-guinda" />}</span>
+                        <span><b className="block text-sm">{t}</b><span className="text-xs text-gris">{d}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex items-end gap-2">
+                    <label className="flex-1"><span className="mb-1 block text-[12px] font-bold">Hora de cierre (modo automático)</span>
+                      <input type="time" className="field-input" value={horaNueva} onChange={(e) => setHoraNueva(e.target.value)} aria-label="Hora de cierre" /></label>
+                    <Button full={false} loading={guardandoCierre} disabled={horaNueva === datos.cierre.hora_cierre.slice(0, 5) && datos.cierre.modo === 'automatico'} onClick={() => guardarCierre('automatico', horaNueva)}>Aplicar</Button>
+                  </div>
+                </Card>
+              )}
+
+              {datos.interacciones && Object.keys(datos.interacciones).length > 0 && (
+                <Card titulo="Interacciones registradas" icon={<Activity size={17} className="text-guinda" />}>
+                  <p className="mb-2 text-[12.5px] text-gris">Todo lo que pasa en la app queda guardado en la base de datos (tabla <code>interactions</code>).</p>
+                  <BarrasH etiqueta="Interacciones por tipo" formato={(v) => `${v}`} filas={Object.entries(datos.interacciones).sort((x, y) => y[1] - x[1]).slice(0, 8)
+                    .map(([k, v]) => ({ clave: k.replace(/_/g, ' '), valor: v, detalle: '' }))} />
+                </Card>
+              )}
+
               <Card titulo="Comisión de MAMAYS" icon={<BadgePercent size={17} className="text-guinda" />}>
-                <p className="text-[13px] text-gris">Porcentaje que recibe la app de cada venta de platos (sin contar el delivery). Mínimo <b>2 %</b>. El cambio se aplica a los pedidos que se entreguen desde ahora.</p>
+                <p className="text-[13px] text-gris">Monto <b>fijo por plato</b> que recibe la app (sin contar el delivery). Ejemplo: el comensal paga S/ 15 y la mamá recibe S/ 12. El cambio se aplica a los pedidos que se entreguen desde ahora.</p>
                 <div className="mt-3 flex items-center gap-2">
-                  <label className="relative flex-1"><span className="sr-only">Comisión en porcentaje</span>
-                    <input className="field-input pr-9" inputMode="decimal" value={pctNuevo} onChange={(e) => setPctNuevo(e.target.value)} aria-label="Comisión en porcentaje" />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 font-bold text-gris">%</span></label>
-                  <Button full={false} onClick={guardarComision} loading={guardando} disabled={Number(pctNuevo.replace(',', '.')) === datos.comision_pct}>Guardar</Button>
+                  <label className="relative flex-1"><span className="sr-only">Comisión por plato en soles</span>
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-gris">S/</span>
+                    <input className="field-input !pl-10" inputMode="decimal" value={pctNuevo} onChange={(e) => setPctNuevo(e.target.value)} aria-label="Comisión por plato en soles" data-testid="comision-plato" /></label>
+                  <Button full={false} onClick={guardarComision} loading={guardando} disabled={Number(pctNuevo.replace(',', '.')) === (datos.comision_plato ?? 3)}>Guardar</Button>
                 </div>
-                {Number(pctNuevo.replace(',', '.')) < 2 && <p className="mt-1 text-xs font-semibold text-[#b42323]">La comisión no puede ser menor a 2 %.</p>}
+                {!(Number(pctNuevo.replace(',', '.')) >= 0 && Number(pctNuevo.replace(',', '.')) <= 20) && <p className="mt-1 text-xs font-semibold text-[#b42323]">La comisión por plato debe estar entre S/ 0 y S/ 20.</p>}
+              </Card>
+
+              <AyudaClave />
+
+              <Card titulo="Contacto para las mamás" icon={<Phone size={17} className="text-guinda" />}>
+                <p className="text-[13px] text-gris">Aparece en la última tarjeta de la guía de bienvenida. Si dejas un dato vacío, esa línea no se muestra.</p>
+                <div className="mt-3 space-y-2">
+                  <input className="field-input" inputMode="tel" placeholder="WhatsApp de MAMAYS (ej. 951 234 567)" value={contacto.whatsapp} onChange={(e) => setContacto({ ...contacto, whatsapp: e.target.value })} aria-label="WhatsApp de MAMAYS" data-testid="contacto-wa" />
+                  <input className="field-input" placeholder="Atención (ej. lunes a sábado, 8:00 a. m. a 6:00 p. m.)" value={contacto.horario} onChange={(e) => setContacto({ ...contacto, horario: e.target.value })} aria-label="Días y horas de atención" data-testid="contacto-horario" />
+                  <input className="field-input" placeholder="Nombre de contacto (persona del equipo)" value={contacto.nombre} onChange={(e) => setContacto({ ...contacto, nombre: e.target.value })} aria-label="Nombre de contacto" data-testid="contacto-nombre" />
+                </div>
+                <Button className="mt-3" onClick={guardarContacto} loading={guardandoContacto} data-testid="guardar-contacto">Guardar contacto</Button>
               </Card>
               <button onClick={descargar} className="flex w-full items-center justify-center gap-2 rounded-2xl border border-borde bg-white py-3 text-sm font-bold text-cafe"><Download size={16} /> Descargar pedidos (CSV para Excel)</button>
             </>
@@ -265,5 +328,34 @@ export function AdminPanel() {
         </div>
       )}
     </Screen>
+  )
+}
+
+/** El admin pone una contraseña nueva a quien la olvidó (mamá con celular o comensal con correo) */
+function AyudaClave() {
+  const { toast } = useToast()
+  const [dato, setDato] = useState('')
+  const [nueva, setNueva] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [hecho, setHecho] = useState<{ nombre: string; rol: string; ingresa_con: string; clave: string } | null>(null)
+  async function guardar() {
+    setBusy(true); setHecho(null)
+    try { const r = await api.adminRestablecerClave(dato, nueva); setHecho({ ...r, clave: nueva }); setNueva('') }
+    catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
+  }
+  return (
+    <Card titulo="Ayudar a entrar (olvidó su contraseña)" icon={<KeyRound size={17} className="text-guinda" />}>
+      <p className="text-[13px] text-gris">Escribe el <b>celular</b> de la mamá o el <b>correo</b> del comensal y una contraseña nueva. Luego díctasela por WhatsApp o llamada.</p>
+      <div className="mt-3 space-y-2">
+        <input className="field-input" placeholder="Celular (9XX XXX XXX) o correo" value={dato} onChange={(e) => setDato(e.target.value)} aria-label="Celular o correo de la cuenta" data-testid="ayuda-dato" />
+        <input className="field-input" placeholder="Contraseña nueva (mínimo 6)" value={nueva} onChange={(e) => setNueva(e.target.value)} aria-label="Contraseña nueva" data-testid="ayuda-clave" />
+      </div>
+      <Button className="mt-3" onClick={guardar} loading={busy} disabled={!dato.trim() || nueva.length < 6} data-testid="ayuda-guardar">Poner contraseña nueva</Button>
+      {hecho && (
+        <p className="mt-3 rounded-xl bg-[#e8f5ee] px-3 py-2 text-sm text-cafe" data-testid="ayuda-listo">
+          ✅ Listo: <b>{hecho.nombre}</b> ({hecho.rol}) ya puede entrar con {hecho.ingresa_con === 'celular' ? 'su celular' : <b>{hecho.ingresa_con}</b>} y la contraseña <b>{hecho.clave}</b>.
+        </p>
+      )}
+    </Card>
   )
 }

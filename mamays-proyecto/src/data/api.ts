@@ -1,7 +1,6 @@
 import type {
-  AdminDatos, AppNotification, Dish, DishView, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput,
-  PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput,
-} from '../lib/types'
+  AdminDatos, AppNotification, CierreModo, EstadoPedidos, InteraccionTipo, Reputacion, Dish, DishView, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput,
+  PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto } from '../lib/types'
 
 export type ImageKind = 'dish' | 'avatar' | 'home' | 'voucher'
 
@@ -18,6 +17,10 @@ export interface Api {
   signUp(input: SignUpInput): Promise<{ profile: Profile | null; needsConfirmation: boolean }>
   signOut(): Promise<void>
   resetPassword(email: string): Promise<void>
+  /** Recuperar contraseña con el CÓDIGO que llega al correo (funciona en el APK, en la web y en el archivo HTML) */
+  verificarCodigoRecuperacion(email: string, codigo: string): Promise<void>
+  /** Cambia la contraseña de la sesión actual (después del código o del enlace del correo) */
+  cambiarContrasena(nueva: string): Promise<Profile>
   updateProfile(patch: Partial<Profile>): Promise<Profile>
 
   // Catálogo público
@@ -57,11 +60,37 @@ export interface Api {
   /** Tras la verificación 3-D Secure: en demo valida el código; con Mercado Pago consulta el estado */
   confirmChallenge(orderId: string, code?: string): Promise<PayResult>
 
+  /** Hora OFICIAL del servidor (zona Perú) y si se puede pedir (cierre configurable) */
+  estadoPedidos(): Promise<EstadoPedidos>
+  /** Yape: pasar de “código de aprobación” a “subir constancia” (todo el grupo) */
+  usarConstancia(orderId: string): Promise<void>
+  /** La mamita califica al comensal (tenedores) tras entregar */
+  calificarComensal(orderId: string, rating: number, body?: string): Promise<void>
+  /** La mamita avisa que el delivery llegó a la dirección (solo después de la salida) */
+  avisarLlegada(orderId: string): Promise<void>
+  /** Tiempo real: llama a cb apenas llega algo nuevo para este usuario (aviso, cambio de estado…). Devuelve cómo dejar de escuchar. */
+  suscribirCambios(cb: () => void): () => void
+  /** Promedio de tenedores de comensales (para la mamita o el propio comensal) */
+  reputacion(ids: string[]): Promise<Record<string, Reputacion>>
+  /** Pedidos ya calificados por la mamita (tenedores) */
+  misCalificacionesAComensales(): Promise<Record<string, number>>
+  /** Guarda una interacción de la app (ver plato, agregar al carrito…) */
+  registrarInteraccion(tipo: InteraccionTipo, ref?: string, detalle?: Record<string, unknown>): void
+
   // Administrador (panel de ventas)
+  adminSetCierre(modo: CierreModo, hora?: string): Promise<EstadoPedidos>
   adminDatos(desde: string, hasta: string): Promise<AdminDatos>
   adminSetComision(pct: number): Promise<number>
   /** % de comisión de MAMAYS (mínimo 2 %) */
   comisionPct(): Promise<number>
+  /** v3.0: comisión fija por plato (S/ 3 por defecto) */
+  comisionPlato(): Promise<number>
+  adminSetComisionPlato(monto: number): Promise<number>
+  /** contacto del equipo para la guía de las mamás */
+  contacto(): Promise<Contacto>
+  adminSetContacto(c: Contacto): Promise<void>
+  /** El admin pone una contraseña nueva a una cuenta (busca por correo o por celular) */
+  adminRestablecerClave(dato: string, nueva: string): Promise<{ nombre: string; rol: string; ingresa_con: string }>
 
   // Monedas Mamays
   misMonedas(): Promise<MisMonedas>
@@ -81,6 +110,7 @@ export interface Api {
 /** Traduce los códigos de error del servidor a mensajes para el usuario */
 export function mensajeError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e ?? '')
+  if (raw.includes('profiles_house_rules')) return 'Revisa tus normas: hasta 12, y cada una entre 3 y 120 letras.'
   const [code, extra] = raw.split(':').map((x) => x.trim())
   const map: Record<string, string> = {
     SIN_STOCK: `Ya no quedan porciones suficientes de ${extra ?? 'ese plato'}.`,
@@ -97,6 +127,16 @@ export function mensajeError(e: unknown): string {
     SOLO_COMENSALES: 'Solo las cuentas de comensal pueden hacer pedidos.',
     NO_AUTENTICADO: 'Tu sesión terminó. Vuelve a ingresar.',
     'Invalid login credentials': 'Correo o contraseña incorrectos.',
+    'Token has expired or is invalid': 'El código no es correcto o ya venció. Pide uno nuevo.',
+    'New password should be different from the old password.': 'La nueva contraseña debe ser distinta a la anterior.',
+    'email rate limit exceeded': 'Supabase ya envió el máximo de correos de esta hora (plan gratis). Pide ayuda al equipo MAMAYS o intenta en 1 hora.',
+    over_email_send_rate_limit: 'Supabase ya envió el máximo de correos de esta hora (plan gratis). Pide ayuda al equipo MAMAYS o intenta en 1 hora.',
+    CLAVE_CORTA: 'La contraseña nueva necesita mínimo 6 caracteres.',
+    DATO_INVALIDO: 'Escribe un correo o un celular de 9 dígitos.',
+    CUENTA_NO_EXISTE: 'No hay ninguna cuenta con ese correo o celular.',
+    VARIAS_CUENTAS: 'Hay varias cuentas con ese celular: búscala por su correo.',
+    CODIGO_INVALIDO: 'El código no es correcto o ya venció. Pide uno nuevo.',
+    SIN_SESION_RECUPERACION: 'Primero escribe el código que te llegó al correo.',
     'User already registered': 'Ya existe una cuenta con ese correo.',
     'Email not confirmed': 'Confirma tu correo antes de ingresar (revisa tu bandeja de entrada).',
     'Failed to fetch': 'Sin conexión. Revisa tu internet e inténtalo otra vez.',
@@ -108,13 +148,22 @@ export function mensajeError(e: unknown): string {
     COMENTARIO_VACIO: 'Escribe tu comentario.',
     DEMASIADOS_COMENTARIOS: 'Ya comentaste mucho hoy. Inténtalo mañana.',
     PLATO_NO_ESTA_EN_EL_PEDIDO: 'Ese plato no estaba en tu pedido.',
-    AUN_NO_ENTREGADO: 'Podrás calificar cuando recibas tu pedido.',
+    AUN_NO_ENTREGADO: 'Podrás calificar cuando el pedido esté entregado.',
     EN_CASA_UNA_MAMITA: 'Comer en el hogar es con una sola mamita. Deja en el carrito solo sus platos.',
     YAPE_MANUAL_UNA_MAMITA: 'Yape con constancia se paga a una sola mamita. Elige Yape en línea, tarjeta o efectivo.',
     DEMASIADAS_MAMITAS: 'Puedes pedir a 5 mamitas como máximo a la vez.',
     MAMITA_REPETIDA: 'Hay un problema con tu carrito. Vuelve a intentarlo.',
     CUPON_INVALIDO: 'Ese cupón ya no está disponible.',
     CUPON_SOLO_DELIVERY: 'El cupón “Delivery gratis” solo sirve para pedidos con delivery.',
+    PEDIDOS_CERRADOS: 'Pedidos cerrados. Vuelve mañana antes de las 10:00 a. m.',
+    COMISION_INVALIDA: 'La comisión por plato debe estar entre S/ 0 y S/ 20.',
+    CONTACTO_INVALIDO: 'Revisa el contacto: textos más cortos.',
+    AUN_NO_SALE: 'Primero marca que el pedido salió; luego podrás avisar la llegada.',
+    YA_AVISADO: 'Ya avisaste la llegada de este pedido.',
+    NORMAS_INVALIDAS: 'Revisa tus normas: hasta 12, y cada una entre 3 y 120 letras.',
+    VALORACION_INVALIDA: 'Elige de 1 a 5.',
+    HORA_INVALIDA: 'Escribe la hora como HH:MM (por ejemplo 10:00).',
+    MODO_INVALIDO: 'Opción de cierre no válida.',
     SOLO_ADMIN: 'Esta sección es solo para el administrador.',
     COMISION_MINIMA: 'La comisión no puede ser menor a 2 %.',
     COMISION_MAXIMA: 'La comisión no puede ser mayor a 30 %.',

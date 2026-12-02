@@ -8,6 +8,7 @@
 //  SUPABASE_URL, SUPABASE_ANON_KEY y SUPABASE_SERVICE_ROLE_KEY los pone Supabase automáticamente.
 //
 //  El monto SIEMPRE se toma del pedido guardado en la base de datos, nunca del celular.
+//  Desde la hora de cierre (10:00 a. m. Perú, configurable por el administrador) no se INICIA ningún cobro.
 //  Si el comensal pidió a varias mamitas a la vez, se cobra UNA vez el total del grupo.
 // =====================================================================
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -69,6 +70,13 @@ Deno.serve(async (req) => {
     }
 
     // 2b) Cobrar
+    // Cierre de pedidos: lo decide la hora del SERVIDOR (zona Perú). Si el cobro se INICIÓ antes de la hora
+    // de cierre, su confirmación posterior (acción "status") se respeta: el pedido no queda huérfano.
+    const { data: estado } = await admin.rpc('estado_pedidos')
+    if (!estado?.abierto) {
+      return json({ status: 'rejected', code: 'PEDIDOS_CERRADOS', message: `Pedidos cerrados: el horario de pedidos cerró a las ${estado?.hora_cierre ?? '10:00'} a. m. Vuelve mañana antes de esa hora.` })
+    }
+
     // Todos los pedidos del grupo (o solo este, si es de una sola mamita)
     const grupo = order.group_id
       ? ((await admin.from('orders').select('*').eq('group_id', order.group_id)).data ?? [])

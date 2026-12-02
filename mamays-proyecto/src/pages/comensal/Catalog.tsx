@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Heart, LocateFixed, ShoppingBag, Map as MapIcon, MapPin, Rotate3d, Search, ShieldAlert, Target, Timer, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CookingPot, Heart, LocateFixed, Lock, ScrollText, ShoppingBag, Map as MapIcon, MapPin, Rotate3d, Search, ShieldAlert, Timer, X } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { useAuth, useCart, useToast } from '../../context/AppContext'
 import { ACTIVE_STATUSES, CATEGORIAS, STATUS_LABEL, VENTANA_ENTREGA, horarioPreset } from '../../lib/constants'
@@ -13,7 +13,10 @@ import type { DishView, MamitaPublic, Order, Review } from '../../lib/types'
 import { estadoHorario, horarioTexto, primerNombre, soles } from '../../lib/format'
 import { DishCard, dishTags } from '../../components/DishCard'
 import { MapView } from '../../components/MapView'
-import { Avatar, Button, Card, DishPhoto, EmptyState, Eyebrow, Loading, Screen, Sheet, Stars, StockBar, Stepper, Tag } from '../../components/ui'
+import { Avatar, Button, Card, DishPhoto, EmptyState, Eyebrow, FotoRef, Loading, Screen, Sheet, Stars, StockBar, Stepper, Tag } from '../../components/ui'
+import { Corazon, Tenedores } from '../../components/Cocina'
+import { Aguayo, Aji, Choclo, Cubiertos, EMOJI_CATEGORIA, Titulo } from '../../components/Decor'
+import { CierreBanner, mensajeCerrado, useCierre } from '../../context/Cierre'
 
 function useFavorites() {
   const [favs, setFavs] = useState<string[]>([])
@@ -44,10 +47,19 @@ export function ComensalHome() {
   const [showMap, setShowMap] = useState(false)
   const [myLoc, setMyLoc] = useState<LatLng | null>(() => lastLocation(120))
   const cart = useCart()
+  const cierre = useCierre()
+  const nav = useNavigate()
+  // registrar búsquedas (para la base de datos de interacciones), con una pausa para no guardar cada letra
+  useEffect(() => {
+    const s = q.trim(); if (s.length < 3) return
+    const t = setTimeout(() => api.registrarInteraccion('buscar', undefined, { texto: s.slice(0, 60) }), 1200)
+    return () => clearTimeout(t)
+  }, [q])
   // agregar rápido desde el menú: si el plato tiene alérgenos, primero se avisa
   const [rapido, setRapido] = useState<DishView | null>(null)
   const [riesgo, setRiesgo] = useState(false)
   function agregarRapido(d: DishView) {
+    if (!cierre.abierto) { toast(mensajeCerrado(cierre.horaCierre), 'error'); return }
     if (d.allergens.length) { setRiesgo(false); setRapido(d); return }
     cart.add(d.id, d.mamita_id, 1)
   }
@@ -113,14 +125,39 @@ export function ComensalHome() {
 
   return (
     <Screen>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <Eyebrow>Menú del día</Eyebrow>
-          <h1 className="mt-1.5 font-serif text-[30px] font-bold leading-[1.1]">¡Hola, {primerNombre(profile?.full_name ?? '')}! ¿Qué se te antoja hoy?</h1>
-          <p className="mt-1.5 text-[15px] text-gris">Encuentra algo rico, caserito y preparado con cariño.</p>
+      {/* Portada del menú: saludo, platos de hoy servidos y stickers de cocina */}
+      <section className="relative -mx-1 overflow-hidden rounded-[28px] bg-gradient-to-br from-coral to-guinda-700 text-white shadow-[0_18px_30px_-18px_rgb(169_37_39/0.9)]" data-testid="hero-menu">
+        <Aguayo alto={12} />
+        <Choclo size={40} className="flotar absolute right-3 top-6" style={{ ['--r' as string]: '18deg' }} />
+        <Aji size={38} className="flotar absolute bottom-3 left-[44%]" style={{ ['--r' as string]: '-20deg', animationDelay: '.8s' }} />
+        <div className="relative z-[1] max-w-[62%] px-5 pb-5 pt-4">
+          <Eyebrow className="!text-[#FFE07A]">Menú del día</Eyebrow>
+          <h1 className="mt-0.5 font-serif text-[27px] font-extrabold leading-[1.02]">¡Hola, {primerNombre(profile?.full_name ?? '')}! ¿Qué se te antoja hoy?</h1>
+          <p className="mt-1.5 text-[13.5px] leading-snug text-white/90">Algo rico, caserito y hecho con cariño.</p>
         </div>
-        <div className="grid h-16 w-16 shrink-0 place-items-center rounded-full border-4 border-guinda-50 bg-white text-guinda shadow"><Target size={28} /></div>
+        <div className="pointer-events-none absolute -right-4 bottom-[-14px] h-[150px] w-[46%]" aria-hidden>
+          {(dishes ?? []).filter((d) => d.available > 0).slice(0, 3).map((d, i) => (
+            <div key={d.id} className="plato absolute aspect-square" style={{ width: [108, 82, 70][i], right: [6, 82, 14][i], bottom: [8, 50, 96][i], zIndex: 3 - i }}>
+              <DishPhoto src={d.photos[0]} alt="" className="h-full w-full rounded-full object-cover" />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Pizarra del “Menú del día”, como en las picanterías */}
+      <div className="pizarra mt-4 rounded-[18px] px-4 py-3" data-testid="pizarra">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="tiza text-[24px] font-bold leading-none">Menú del día</div>
+            <div className="tiza mt-1 truncate text-[16px] text-[#f6f1e7]/85">{dishes ? `${dishes.filter((d) => d.available > 0).length} platitos hoy · ${mamitas.length} mamitas cocinando` : 'Prendiendo el fogón…'}</div>
+          </div>
+          <div className="shrink-0 text-right">
+            <div className="tiza text-[15px] text-[#ffd98a]">{cierre.modo === 'abierto' ? 'Pedidos abiertos' : cierre.abierto ? `Pide hasta las ${cierre.horaCierre}` : 'Cerrado por hoy'}</div>
+            <div className="tiza text-[13px] text-[#f6f1e7]/70">hora de Perú</div>
+          </div>
+        </div>
       </div>
+      <CierreBanner className="mt-3" />
 
       <label className="relative mt-5 block">
         <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-guinda" size={20} />
@@ -132,14 +169,15 @@ export function ComensalHome() {
       <div className="no-scrollbar -mx-5 mt-4 flex gap-2 overflow-x-auto px-5" role="tablist" aria-label="Categorías">
         {['Todos', ...CATEGORIAS].map((c) => (
           <button key={c} role="tab" aria-selected={cat === c} onClick={() => setCat(c)}
-            className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition ${cat === c ? 'border-guinda bg-guinda text-white' : 'border-borde bg-white text-cafe'}`}>{c}</button>
+            className={`flex shrink-0 flex-col items-center gap-1 rounded-[20px] border-2 px-3 pb-1.5 pt-2 text-[12.5px] font-bold transition ${cat === c ? 'border-guinda bg-guinda-50 text-guinda' : 'border-transparent bg-white text-cafe shadow-sm'}`}>
+            <span aria-hidden className={`grid h-11 w-11 place-items-center rounded-full text-[24px] ${cat === c ? 'bg-white shadow' : 'bg-crema-200'}`}>{EMOJI_CATEGORIA[c] ?? '🍴'}</span>{c}</button>
         ))}
       </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
         <FilterSelect label="Zona" value={zona} onChange={(v) => { setZona(v); setMamita('') }} options={[['', 'Todas'], ...zonas.map((z) => [z, z] as [string, string])]} />
         <FilterSelect label="Mamita" value={mamita} onChange={setMamita} options={[['', 'Todas'], ...mamitas.filter((m) => !zona || m.zone === zona).map((m) => [m.id, primerNombre(m.full_name)] as [string, string])]} />
-        <FilterSelect label="Valoración" value={String(minRating)} onChange={(v) => setMinRating(Number(v))} options={[['0', 'Todas'], ['4', '★ 4 o más'], ['4.5', '★ 4.5 o más']]} />
+        <FilterSelect label="Valoración" value={String(minRating)} onChange={(v) => setMinRating(Number(v))} options={[['0', 'Todas'], ['4', '4+ tenedores'], ['4.5', '4,5+ tenedores']]} />
       </div>
 
       <div className="mt-2 flex flex-wrap gap-2">
@@ -159,11 +197,11 @@ export function ComensalHome() {
         </button>
       </div>
 
-      <button onClick={() => setShowMap(!showMap)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-cafe py-3.5 text-sm font-bold text-white">
+      <button onClick={() => { if (!showMap) api.registrarInteraccion('ver_mapa'); setShowMap(!showMap) }} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-cafe py-3.5 text-sm font-bold text-white">
         <MapIcon size={18} /> {showMap ? 'Ocultar mapa' : 'Ver mapa'}
       </button>
-      {showMap && <div className="mt-3"><MapView mamitas={mamitasMapa} onSelect={onSelectMap} />
-        <p className="mt-1.5 text-center text-[11px] text-gris">Zona aproximada de cada mamita. Toca un punto para ver sus platos o abrirlo en Google Maps.</p>
+      {showMap && <div className="mt-3"><MapView mamitas={mamitasMapa} dishes={(dishes ?? []).filter((d) => !zona || d.mamita_zone === zona)} favs={favs} onSelect={onSelectMap} onSelectDish={(id) => nav(`/comensal/plato/${id}`)} />
+        <p className="mt-1.5 text-center text-[11px] text-gris">🍲 Cada ollita es la zona aproximada de una mamita; en “Platos” y “Favoritos” ves la comida en el mapa. Toca uno para ver más.</p>
         <button onClick={() => openMapsSearch({ query: zona || 'Puno' })} className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border border-borde bg-white py-3 text-sm font-bold text-cafe">
           <MapPin size={16} className="text-guinda" /> Abrir {zona || 'Puno'} en Google Maps
         </button></div>}
@@ -171,17 +209,17 @@ export function ComensalHome() {
       <div className="mt-7 flex items-end justify-between">
         <div>
           <Eyebrow>Hecho hoy</Eyebrow>
-          <h2 className="mt-1 font-serif text-[24px] font-bold">Platitos con sabor a casa</h2>
+          <Titulo className="mt-1 text-[25px]" sticker={<Cubiertos size={30} className="mb-1" />}>Platitos con sabor a casa</Titulo>
         </div>
         <span className="pb-1 text-xs text-gris">{filtered.length} opciones</span>
       </div>
 
       {!dishes ? <Loading /> : filtered.length === 0 ? (
-        <EmptyState icon={<Search />} title="No encontramos platitos" text="Prueba con otra categoría, zona o quita algún filtro." />
+        <EmptyState icon={<CookingPot />} title="No encontramos platitos" text="Prueba con otra categoría, zona o quita algún filtro." />
       ) : (
         <div className="mt-4 grid grid-cols-2 gap-3">
           {filtered.map((d) => <DishCard key={d.id} d={d} fav={favs.includes(d.id)} onFav={() => toggle(d.id)} userAllergies={alergias} distancia={dist[d.mamita_id]}
-            enCarrito={cart.qtyOf(d.id)} onAdd={() => (cart.qtyOf(d.id) ? cart.add(d.id, d.mamita_id, 1) : agregarRapido(d))} onRemove={() => cart.removeOne(d.id)} />)}
+            enCarrito={cart.qtyOf(d.id)} onAdd={cierre.abierto ? () => (cart.qtyOf(d.id) ? cart.add(d.id, d.mamita_id, 1) : agregarRapido(d)) : undefined} onRemove={() => cart.removeOne(d.id)} />)}
         </div>
       )}
 
@@ -266,6 +304,8 @@ export function DishDetail() {
   const [riskChecked, setRiskChecked] = useState(false)
   const [show3d, setShow3d] = useState(false)
   const misAlergias = profile?.allergies ?? []
+  const cierre = useCierre()
+  useEffect(() => { if (id) api.registrarInteraccion('ver_plato', id) }, [id])
 
   useEffect(() => {
     api.getDish(id!).then((x) => {
@@ -292,6 +332,7 @@ export function DishDetail() {
 
   // Al pedir: SIEMPRE se muestran los alérgenos del plato (y con más fuerza si son del usuario)
   function pedir() {
+    if (!cierre.abierto) return
     if (d!.allergens.length > 0) { setRiskChecked(false); setConfirmAllergens(true); return }
     agregar()
   }
@@ -307,17 +348,17 @@ export function DishDetail() {
       <div className="relative aspect-[4/3] bg-[#2b2023]">
         <DishPhoto src={d.photos[photo]} alt={d.name} className="h-full w-full object-cover" onClick={() => d.photos.length > 1 && setPhoto((photo + 1) % d.photos.length)} />
         <button onClick={() => nav(-1)} aria-label="Volver" className="absolute left-4 top-4 grid h-11 w-11 place-items-center rounded-full bg-white/95 shadow"><ChevronLeft /></button>
-        <button onClick={() => toggle(d.id)} aria-label="Favorito" aria-pressed={favs.includes(d.id)} className="absolute right-4 top-4 grid h-11 w-11 place-items-center rounded-full bg-white/95 text-guinda shadow">
-          <Heart fill={favs.includes(d.id) ? 'currentColor' : 'none'} />
-        </button>
-        <button onClick={() => setShow3d(true)} className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3.5 py-2 text-[13px] font-extrabold text-guinda shadow-lg">
+        <Corazon on={favs.includes(d.id)} onToggle={() => toggle(d.id)} label="Favorito" size={24} className="absolute right-4 top-4 h-11 w-11 !text-guinda" />
+        <button onClick={() => { api.registrarInteraccion('ver_3d', d.id); setShow3d(true) }} className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3.5 py-2 text-[13px] font-extrabold text-guinda shadow-lg">
           <Rotate3d size={17} /> Ver en 3D
         </button>
         {d.photos.length > 1 && <span className="absolute bottom-3 right-3 rounded-full bg-black/55 px-3 py-1 text-[11px] text-white">Foto {photo + 1} de {d.photos.length}</span>}
         {agotado && <div className="pointer-events-none absolute inset-0 grid place-items-center bg-guinda/75"><span className="rounded-full border border-white/70 px-4 py-1.5 font-extrabold tracking-[0.25em] text-white">AGOTADO</span></div>}
       </div>
 
+      <FotoRef nombre={d.name} className="bg-crema-200 px-5 py-1.5 !text-[11.5px]" />
       <div className="px-5 pb-40 pt-5">
+        <CierreBanner className="mb-4" siempre />
         {choque.length > 0 && (
           <div className="mb-4 flex gap-3 rounded-2xl border border-[#f0b4b4] bg-[#fde8e8] p-3.5 text-sm text-[#8f1f1f]" role="alert">
             <ShieldAlert className="shrink-0" />
@@ -330,7 +371,7 @@ export function DishDetail() {
           <div className="whitespace-nowrap pt-1 text-[22px] font-extrabold text-guinda">{soles(d.price)}</div>
         </div>
         <div className="mt-1 flex items-center gap-2 text-xs text-gris">
-          <Stars value={d.rating ?? d.mamita_rating} />
+          <Tenedores value={d.rating} size={16} etiqueta />
           <a href="#comentarios" className="font-semibold text-guinda underline">{d.review_count} {d.review_count === 1 ? 'comentario' : 'comentarios'}</a>
         </div>
         {d.description && <p className="mt-3 text-[15px] text-gris">{d.description}</p>}
@@ -411,10 +452,14 @@ export function DishDetail() {
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-[480px] items-center gap-3 border-t border-borde bg-white px-5 py-3 safe-bottom">
-        <Stepper value={qty} onChange={setQty} max={maxQty} />
-        <Button onClick={pedir} disabled={agotado} className="flex-1">
-          <span className="whitespace-nowrap">{agotado ? 'AGOTADO' : `Agregar · ${soles(unit * qty)}`}</span>
-        </Button>
+        {cierre.abierto ? <>
+          <Stepper value={qty} onChange={setQty} max={maxQty} />
+          <Button onClick={pedir} disabled={agotado} className="flex-1">
+            <span className="whitespace-nowrap">{agotado ? 'AGOTADO' : `Agregar · ${soles(unit * qty)}`}</span>
+          </Button>
+        </> : (
+          <Button disabled className="flex-1" data-testid="agregar-cerrado"><Lock size={17} /> <span className="whitespace-nowrap">Pedidos cerrados · vuelve mañana</span></Button>
+        )}
       </div>
 
       {show3d && (
@@ -495,6 +540,7 @@ export function MamitaPublicPage() {
   const [reviews, setReviews] = useState<Review[]>([])
   const { favs, toggle } = useFavorites()
   useEffect(() => {
+    api.registrarInteraccion('ver_mamita', id)
     api.getMamita(id!).then(setM).catch(() => setM(null))
     api.listDishes().then((ds) => setDishes(ds.filter((d) => d.mamita_id === id))).catch(() => {})
     api.listReviews({ mamitaId: id! }).then((r) => setReviews(r.filter((x) => x.kind === 'mamita'))).catch(() => {})
@@ -515,6 +561,13 @@ export function MamitaPublicPage() {
         <RouteCard className="mt-4" title={`¿A cuánto está ${primerNombre(m.full_name)}?`}
           to={m.lat != null && m.lng != null ? { lat: m.lat, lng: m.lng } : null}
           toLabel={`Zona de ${primerNombre(m.full_name)}`} approx googleDest={m.zone} />
+        {(m.house_rules ?? []).length > 0 && dishes.some((d) => d.dine_in) && (
+          <Card className="mt-5 !border-[#f3d4bf]" >
+            <div className="flex items-center gap-2 font-serif text-xl font-bold"><ScrollText size={20} className="text-guinda" /> Normas de mi casa</div>
+            <p className="mt-0.5 text-xs text-gris">Si eliges <b>comer en el hogar</b> de {primerNombre(m.full_name)}, te pedimos respetar:</p>
+            <ul className="mt-2 space-y-1.5" data-testid="normas-publicas">{m.house_rules!.map((r) => <li key={r} className="flex gap-2 text-sm"><span aria-hidden>🍽️</span>{r}</li>)}</ul>
+          </Card>
+        )}
         {(m.home_description || m.home_photos.length > 0) && (
           <Card tone="crema" className="mt-5">
             <div className="font-serif text-xl font-bold">Así es mi hogar</div>

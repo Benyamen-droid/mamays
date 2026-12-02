@@ -2,5 +2,13 @@
   "appId": "pe.mamays.app",
   "appName": "MAMAYS",
   "webDir": "dist",
-  "android": { "backgroundColor": "#FE504F" }
+  "android": {
+    "backgroundColor": "#FE504F"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_mamays",
+      "iconColor": "#FE504F"
+    }
+  }
 }

@@ -1,0 +1,101 @@
+digraph MAMAYS {
+  graph [rankdir=LR, bgcolor="white", fontname="Helvetica", pad=0.4, nodesep=0.45, ranksep=1.0, label="MAMAYS v2.7 · Base de datos (Supabase / PostgreSQL)\nPK = llave primaria · FK = llave foránea · ★ = nuevo en v2.7", labelloc=t, fontsize=20];
+  node [shape=plain, fontname="Helvetica", fontsize=11];
+  edge [color="#8A6A5E", arrowhead=crow, arrowtail=none, fontname="Helvetica", fontsize=9, fontcolor="#6B5A5E"];
+
+  profiles [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#D33434"><font color="white"><b>profiles</b> (usuarios)</font></td></tr>
+   <tr><td align="left">PK id uuid (auth.users)</td></tr>
+   <tr><td align="left">role: comensal · mamita · admin</td></tr>
+   <tr><td align="left">full_name, email, phone, zone, address</td></tr>
+   <tr><td align="left">allergies[], preferences, avoid_foods</td></tr>
+   <tr><td align="left">yape_name, yape_phone, bio, home_*</td></tr>
+   <tr><td align="left">lat, lng, home_lat, home_lng</td></tr>
+   <tr><td align="left" bgcolor="#FFE7C2">★ house_rules text[] (normas de la casa)</td></tr></table>>];
+
+  dishes [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#D33434"><font color="white"><b>dishes</b> (platos)</font></td></tr>
+   <tr><td align="left">PK id uuid</td></tr><tr><td align="left">FK mamita_id → profiles</td></tr>
+   <tr><td align="left">name, price, portions, category</td></tr>
+   <tr><td align="left">ingredients, allergens[], tags[], photos[]</td></tr>
+   <tr><td align="left">delivery_mode, dine_in, extras jsonb</td></tr></table>>];
+
+  orders [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#D33434"><font color="white"><b>orders</b> (pedidos)</font></td></tr>
+   <tr><td align="left">PK id uuid · code MAM-xxxxxxx</td></tr>
+   <tr><td align="left">FK comensal_id, mamita_id → profiles</td></tr>
+   <tr><td align="left">FK coupon_id → redemptions</td></tr>
+   <tr><td align="left">status, mode (delivery·recojo·en_casa)</td></tr>
+   <tr><td align="left">payment_method, voucher_url, paid_at</td></tr>
+   <tr><td align="left">subtotal, delivery_cost, discount, total, comision</td></tr>
+   <tr><td align="left">group_id (un pago, varias mamitas)</td></tr>
+   <tr><td align="left">rating, review, terms_accepted_at</td></tr>
+   <tr><td align="left" bgcolor="#FFE7C2">★ house_rules[] (normas aceptadas)</td></tr></table>>];
+
+  order_items [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#A92527"><font color="white"><b>order_items</b></font></td></tr>
+   <tr><td align="left">PK id · FK order_id, FK dish_id</td></tr>
+   <tr><td align="left">qty, unit_price, extras</td></tr></table>>];
+
+  reviews [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#A92527"><font color="white"><b>reviews</b> (ollitas y comentarios)</font></td></tr>
+   <tr><td align="left">PK id · kind: mamita · dish · comment</td></tr>
+   <tr><td align="left">FK order_id, dish_id, mamita_id, author_id</td></tr>
+   <tr><td align="left">rating 1–5 (ollitas), body, reply</td></tr></table>>];
+
+  comensal_ratings [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#C86A10"><font color="white"><b>★ comensal_ratings</b> (tenedores)</font></td></tr>
+   <tr><td align="left">PK id · FK order_id (único)</td></tr>
+   <tr><td align="left">FK mamita_id, comensal_id → profiles</td></tr>
+   <tr><td align="left">rating 1–5, body</td></tr></table>>];
+
+  favorites [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#A92527"><font color="white"><b>favorites</b></font></td></tr>
+   <tr><td align="left">PK (user_id, dish_id)</td></tr></table>>];
+
+  notifications [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#A92527"><font color="white"><b>notifications</b></font></td></tr>
+   <tr><td align="left">PK id · FK user_id, order_id</td></tr>
+   <tr><td align="left">title, body, read</td></tr></table>>];
+
+  points_ledger [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#8A6410"><font color="white"><b>points_ledger</b> (monedas)</font></td></tr>
+   <tr><td align="left">PK id · FK user_id, order_id</td></tr>
+   <tr><td align="left">delta, reason</td></tr></table>>];
+
+  rewards [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#8A6410"><font color="white"><b>rewards</b> (premios)</font></td></tr>
+   <tr><td align="left">PK id · name, cost, kind, value</td></tr></table>>];
+
+  redemptions [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#8A6410"><font color="white"><b>redemptions</b> (canjes/cupones)</font></td></tr>
+   <tr><td align="left">PK id · FK user_id, reward_id</td></tr>
+   <tr><td align="left">code, status, order_id</td></tr></table>>];
+
+  interactions [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#2E2326"><font color="white"><b>★ interactions</b> (todas las interacciones)</font></td></tr>
+   <tr><td align="left">PK id bigint</td></tr><tr><td align="left">FK user_id → profiles</td></tr>
+   <tr><td align="left">tipo (pedido_creado, ver_plato, buscar…)</td></tr>
+   <tr><td align="left">ref_id, detalle jsonb, created_at</td></tr>
+   <tr><td align="left"><i>se llena con disparadores + RPC</i></td></tr></table>>];
+
+  app_config [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4" bgcolor="#FFF8F2">
+   <tr><td bgcolor="#2E2326"><font color="white"><b>app_config</b> (1 fila)</font></td></tr>
+   <tr><td align="left">comision_pct (≥ 2 %)</td></tr>
+   <tr><td align="left" bgcolor="#FFE7C2">★ cierre_modo: automatico · abierto · cerrado</td></tr>
+   <tr><td align="left" bgcolor="#FFE7C2">★ hora_cierre (10:00)</td></tr>
+   <tr><td align="left" bgcolor="#FFE7C2">★ zona_horaria (America/Lima)</td></tr></table>>];
+
+  profiles -> dishes [label="publica"];
+  profiles -> orders [label="pide / recibe"];
+  orders -> order_items; dishes -> order_items;
+  orders -> reviews [label="ollitas"]; profiles -> reviews;
+  orders -> comensal_ratings [label="tenedores", arrowhead=tee];
+  profiles -> comensal_ratings;
+  profiles -> favorites; dishes -> favorites;
+  profiles -> notifications;
+  profiles -> points_ledger; orders -> points_ledger;
+  rewards -> redemptions; profiles -> redemptions; redemptions -> orders [label="cupón", style=dashed];
+  profiles -> interactions [label="registra"];
+  app_config -> orders [label="place_order valida\n pedidos_abiertos()", style=dashed, arrowhead=vee];
+}

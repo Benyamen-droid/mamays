@@ -1,108 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import {
-  Banknote, Camera, Check, ChevronDown, Coins, ChevronRight, CircleHelp, DoorOpen, ListChecks, MessageCircle, Pause, PartyPopper, Plus,
-  ShieldCheck, ShoppingBag, Sparkles, Wallet,
+  Banknote, Camera, Check, ChevronDown, Coins, ChevronRight, CircleHelp, DoorOpen, MessageCircle, Pause, Plus,
+  ShoppingBag, Sparkles,
 } from 'lucide-react'
-import { api, mensajeError } from '../../data'
-import { useAuth, useToast } from '../../context/AppContext'
-import { primerNombre } from '../../lib/format'
-import { Avatar, BackButton, Button, Eyebrow, ImagePicker, PageTitle, Screen } from '../../components/ui'
-
-/* ===================== BIENVENIDA PARA MAMÁS NUEVAS ===================== */
-export function MamitaWelcome() {
-  const { profile, setProfile } = useAuth()
-  const { toast } = useToast()
-  const nav = useNavigate()
-  const [step, setStep] = useState(0)
-  const [avatar, setAvatar] = useState(profile?.avatar_url ?? '')
-  const [busy, setBusy] = useState(false)
-  const nombre = primerNombre(profile?.full_name ?? '')
-
-  async function finish(to: string) {
-    setBusy(true)
-    try {
-      const p = await api.updateProfile({ onboarded: true, avatar_url: avatar })
-      setProfile(p)
-      nav(to, { replace: true })
-    } catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
-  }
-
-  const slides: { icon: ReactNode; eyebrow: string; title: string; body: ReactNode }[] = [
-    {
-      icon: <PartyPopper size={40} />, eyebrow: 'Bienvenida a la familia',
-      title: `¡Qué alegría tenerte, ${nombre}!`,
-      body: <p>Desde hoy, tu sazón llega a más mesas de Puno. Te acompañamos paso a paso: en 2 minutos sabrás todo lo necesario para empezar.</p>,
-    },
-    {
-      icon: <ListChecks size={40} />, eyebrow: 'Así funciona', title: 'Cocinas, publicas y ganas',
-      body: (
-        <ol className="space-y-3 text-left">
-          {[
-            [<Plus key="a" size={18} />, 'Publicas tus platitos', 'Con foto, ingredientes, alérgenos, porciones y horario.'],
-            [<ShoppingBag key="b" size={18} />, 'Te llegan pedidos', 'Te avisamos al instante. Ves quién pide, cómo paga y si es delivery, recojo o para comer en tu hogar.'],
-            [<Check key="c" size={18} />, 'Preparas y entregas', 'Vas marcando cada paso y el comensal lo ve en tiempo real.'],
-            [<Wallet key="d" size={18} />, 'Cobras y creces', 'Yape, tarjeta o efectivo. Las buenas calificaciones te traen más clientes.'],
-          ].map(([icon, t, d], i) => (
-            <li key={i} className="flex gap-3 rounded-2xl bg-white/90 p-3 text-tinta">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-guinda-50 text-guinda">{icon}</span>
-              <span><b className="block text-sm">{t as string}</b><span className="text-[13px] text-gris">{d as string}</span></span>
-            </li>
-          ))}
-        </ol>
-      ),
-    },
-    {
-      icon: <ShieldCheck size={40} />, eyebrow: 'Tu seguridad primero', title: 'Tú decides qué compartes',
-      body: (
-        <ul className="space-y-2.5 text-left text-[14px]">
-          <li className="flex gap-2"><Check className="mt-0.5 shrink-0" size={18} /> Tu dirección exacta <b>nunca</b> se publica. Solo la recibe el comensal cuando <b>tú aceptas</b> un pedido de recojo o para comer en tu hogar.</li>
-          <li className="flex gap-2"><Check className="mt-0.5 shrink-0" size={18} /> Recibir comensales en tu hogar es <b>opcional</b>, y ellos deben aceptar normas de seguridad y convivencia.</li>
-          <li className="flex gap-2"><Check className="mt-0.5 shrink-0" size={18} /> Puedes rechazar un pedido explicando el motivo.</li>
-        </ul>
-      ),
-    },
-    {
-      icon: <Camera size={40} />, eyebrow: 'Último paso', title: 'Pon tu foto de perfil',
-      body: (
-        <div className="flex flex-col items-center gap-3">
-          <Avatar name={profile?.full_name ?? 'M'} url={avatar} size={110} />
-          <p className="text-[14px]">Los comensales confían más cuando ven a quien cocina. Puedes cambiarla cuando quieras.</p>
-          <div className="rounded-2xl bg-white p-3"><ImagePicker images={avatar ? [avatar] : []} onChange={(v) => setAvatar(v[0] ?? '')} max={1} kind="avatar" label="Subir foto" /></div>
-        </div>
-      ),
-    },
-  ]
-  const s = slides[step]
-  const last = step === slides.length - 1
-  return (
-    <div className="flex min-h-dvh flex-col bg-gradient-to-b from-guinda to-[#A92527] px-6 pb-8 text-white safe-top">
-      <div className="flex items-center justify-between pt-4">
-        <div className="flex gap-1.5" aria-label={`Paso ${step + 1} de ${slides.length}`}>
-          {slides.map((_, i) => <span key={i} className={`h-1.5 rounded-full transition-all ${i <= step ? 'w-7 bg-white' : 'w-3 bg-white/35'}`} />)}
-        </div>
-        {!last && <button onClick={() => setStep(slides.length - 1)} className="text-sm font-semibold text-white/80">Saltar</button>}
-      </div>
-      <div key={step} className="rise flex flex-1 flex-col items-center justify-center text-center">
-        <div className="grid h-20 w-20 place-items-center rounded-3xl bg-white/15">{s.icon}</div>
-        <Eyebrow className="mt-5 !text-white/80">{s.eyebrow}</Eyebrow>
-        <h1 className="mt-2 font-serif text-[32px] font-bold leading-tight">{s.title}</h1>
-        <div className="mt-4 w-full text-white/90">{s.body}</div>
-      </div>
-      <div className="space-y-2">
-        {!last ? (
-          <Button variant="secondary" onClick={() => setStep(step + 1)}>Siguiente</Button>
-        ) : (
-          <>
-            <Button variant="secondary" loading={busy} onClick={() => finish('/mamita/platos/nuevo')}><Plus size={18} /> Publicar mi primer platito</Button>
-            <button onClick={() => finish('/mamita')} className="block w-full py-2 text-sm font-bold text-white/90">Ir a mi cocina</button>
-          </>
-        )}
-        {step > 0 && !last && <button onClick={() => setStep(step - 1)} className="block w-full py-2 text-sm font-semibold text-white/70">Atrás</button>}
-      </div>
-    </div>
-  )
-}
+import { useAuth } from '../../context/AppContext'
+import { BackButton, Button, PageTitle, Screen } from '../../components/ui'
 
 /* ===================== PRIMEROS PASOS (tarjeta del inicio) ===================== */
 export function PrimerosPasos({ dishCount }: { dishCount: number }) {

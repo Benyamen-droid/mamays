@@ -1,9 +1,11 @@
 import { Link } from 'react-router-dom'
-import { ChevronRight, Footprints, Heart, MapPin, Minus, Plus, Timer, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Footprints, MapPin, Minus, Plus, Timer, TriangleAlert } from 'lucide-react'
 import type { DishView } from '../lib/types'
 import { estadoHorario, horarioCorto, soles } from '../lib/format'
 import { horarioPreset } from '../lib/constants'
-import { DishPhoto, Stars, Tag } from './ui'
+import { FotoRef, Tag } from './ui'
+import { PlatoServido } from './Decor'
+import { Corazon, Tenedores } from './Cocina'
 
 export function dishTags(d: DishView, alergiasUsuario: string[] = []) {
   const tags: { label: string; alert?: boolean }[] = []
@@ -36,8 +38,8 @@ export function DishCard({ d, fav, onFav, userAllergies = [], distancia, enCarri
   return (
     <article className="rise flex flex-col overflow-hidden rounded-[22px] border border-borde bg-white shadow-[0_6px_18px_-12px_rgb(46_35_38/0.35)]">
       <div className="relative">
-        <Link to={`/comensal/plato/${d.id}`} className="relative block aspect-[4/3] bg-[#2b2023]" aria-label={`Ver ${d.name}`}>
-          <DishPhoto src={d.photos[0]} alt={d.name} className={`h-full w-full object-cover ${agotado ? 'grayscale-[60%]' : ''}`} />
+        <Link to={`/comensal/plato/${d.id}`} className="relative block aspect-[4/3]" aria-label={`Ver ${d.name}`}>
+          <PlatoServido src={d.photos[0]} alt={d.name} apagado={agotado} />
           {agotado && (
             <div className="absolute inset-0 grid place-items-center bg-guinda/80">
               <span className="rounded-full border border-white/60 px-3 py-1 text-xs font-extrabold tracking-[0.2em] text-white">AGOTADO</span>
@@ -51,16 +53,14 @@ export function DishCard({ d, fav, onFav, userAllergies = [], distancia, enCarri
             </span>
           )}
         </Link>
-        <button onClick={onFav} aria-label={fav ? 'Quitar de favoritos' : 'Agregar a favoritos'} aria-pressed={fav}
-          className={`absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full bg-white/95 shadow ${fav ? 'text-guinda' : 'text-[#b0919a]'}`}>
-          <Heart size={18} fill={fav ? 'currentColor' : 'none'} />
-        </button>
+        <Corazon on={fav} onToggle={onFav} label={fav ? 'Quitar de favoritos' : 'Agregar a favoritos'} className="absolute right-2 top-2 h-9 w-9" />
       </div>
+      <FotoRef nombre={d.name} className="truncate border-b border-dashed border-borde bg-crema px-3 py-1 !text-[10px]" />
       <div className="flex flex-1 flex-col p-3">
-        <div className="eyebrow !text-[10px]">{d.category}</div>
-        <Link to={`/comensal/plato/${d.id}`} className="mt-0.5 font-serif text-[17px] font-bold leading-tight">{d.name}</Link>
+        <div className="eyebrow !text-[16px]">{d.category}</div>
+        <Link to={`/comensal/plato/${d.id}`} className="mt-0.5 font-serif text-[18px] font-extrabold leading-[1.1]">{d.name}</Link>
         <div className="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-gris">
-          <Stars value={d.rating ?? d.mamita_rating} className="!text-[11px] shrink-0" /> · <span className="truncate">{d.mamita_name}</span>
+          <Tenedores value={d.rating} size={13} className="shrink-0" /> · <span className="truncate">{d.mamita_name}</span>
         </div>
         {d.available_from && (
           <div className={`mt-1 inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] font-semibold ${h.abierto ? 'text-ok' : 'text-gris'}`}>

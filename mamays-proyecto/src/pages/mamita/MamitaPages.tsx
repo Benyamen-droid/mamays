@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  BookOpen, Camera, ChartColumn, Check, ChevronRight, LocateFixed, DoorOpen, Eye, Heart, Navigation, Pause, Pencil, Phone, Play, Plus, ShoppingBag, Store, Target, Trash2, Truck, Users,
+  BookOpen, Camera, ChartColumn, Check, ChevronRight, LocateFixed, DoorOpen, Eye, Heart, Navigation, Pause, Pencil, Phone, PlayCircle, Play, Plus, ShoppingBag, Store, Target, Trash2, Truck, Users,
 } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { useAuth, useToast } from '../../context/AppContext'
 import { ACTIVE_STATUSES, ALERGENOS, CATEGORIAS, ETIQUETAS, HORARIOS, ZONAS, nextActionLabel, nextStatus } from '../../lib/constants'
 import type { DeliveryMode, Dish, DishView, Extra, Order, Review } from '../../lib/types'
-import { celularValido, comprimirImagen, fechaHora, primerNombre, soles } from '../../lib/format'
+import { celularValido, comprimirImagen, fechaHora, hora, primerNombre, soles } from '../../lib/format'
 import { RouteCard } from '../../components/RouteCard'
 import { getMyLocation } from '../../lib/route'
 import { ReviewItem } from '../../components/reviews'
 import { PrimerosPasos } from './MamitaHelp'
+import { CalificarComensal, MiDesempeno, NormasCasa } from './Desempeno'
+import { Ollitas, Tenedores } from '../../components/Cocina'
+import type { Reputacion } from '../../lib/types'
 import { OrderItems, OrderTotals, StatusBadge, VoucherImage } from '../../components/orders'
 import {
   Avatar, BackButton, Button, Card, CheckGrid, DishPhoto, EmptyState, Eyebrow, Field, ImagePicker, Loading, PageTitle, Screen, Segmented, Sheet, Stars, Stepper,
@@ -35,7 +38,6 @@ export function MamitaHome() {
   const nuevos = visibles.filter((o) => o.status === 'enviado').length
   const ventasHoy = visibles.filter((o) => o.status === 'entregado' && isToday(o.created_at)).reduce((a, o) => a + o.total, 0)
   const sinStock = (dishes ?? []).filter((d) => !d.paused && d.available === 0).length
-  if (profile && !profile.onboarded) return <Navigate to="/mamita/bienvenida" replace />
 
   return (
     <Screen>
@@ -59,6 +61,7 @@ export function MamitaHome() {
         <MenuRow to="/mamita/platos" icon={<Target />} title="Mis platitos" text="Mira y administra lo que tienes publicado" />
         <MenuRow to="/mamita/pedidos" icon={<ShoppingBag />} title="Mis pedidos" text="Revisa quiénes esperan tus delicias" />
         <MenuRow to="/mamita/ventas" icon={<ChartColumn />} title="Mis ventas" text="Descubre cuánto estás ganando" />
+        <MenuRow to="/mamita/bienvenida?ver=1" icon={<PlayCircle />} title="Bienvenida y tu guía" text="Vuelve a ver el video y tus tarjetas" />
         <MenuRow to="/mamita/guia" icon={<BookOpen />} title="Guía de uso" text="Aprende paso a paso a usar MAMAYS" />
       </div>
     </Screen>
@@ -339,6 +342,13 @@ export function MamitaOrders() {
   const { toast } = useToast()
   const load = useCallback(() => api.listMyOrders().then(setOrders).catch((e) => { toast(mensajeError(e), 'error'); setOrders([]) }), [toast])
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [load])
+  useEffect(() => api.suscribirCambios(() => { void load() }), [load])
+  // reputación de cada comensal (tenedores) y los tenedores que ya diste
+  const [rep, setRep] = useState<Record<string, Reputacion>>({})
+  const [dados, setDados] = useState<Record<string, number>>({})
+  const idsComensales = [...new Set((orders ?? []).map((o) => o.comensal_id))].sort().join()
+  useEffect(() => { if (idsComensales) api.reputacion(idsComensales.split(',')).then(setRep).catch(() => {}) }, [idsComensales])
+  useEffect(() => { api.misCalificacionesAComensales().then(setDados).catch(() => {}) }, [])
 
   const visibles = useMemo(() => (orders ?? []).filter((o) => o.status !== 'reservado' && o.status !== 'expirado'), [orders])
   const list = visibles.filter((o) => (tab === 'activos' ? ACTIVE_STATUSES.includes(o.status) : !ACTIVE_STATUSES.includes(o.status)))
@@ -382,7 +392,8 @@ export function MamitaOrders() {
                 </div>
                 <div className="mt-3 flex items-center gap-3">
                   <Avatar name={o.comensal_name} size={40} />
-                  <div className="flex-1"><div className="text-[11px] text-gris">Comensal</div><div className="font-bold">{o.comensal_name}</div></div>
+                  <div className="flex-1"><div className="text-[11px] text-gris">Comensal</div><div className="font-bold">{o.comensal_name}</div>
+                    {rep[o.comensal_id] ? <Tenedores value={rep[o.comensal_id].promedio} count={rep[o.comensal_id].total} size={13} /> : <span className="text-[11px] text-gris">Comensal nuevo · sin tenedores</span>}</div>
                   <div className="text-right text-xs text-gris">{fechaHora(o.created_at)}</div>
                 </div>
                 <div className="mt-3"><OrderItems o={o} /></div>
@@ -415,22 +426,32 @@ export function MamitaOrders() {
                     {o.payment_method === 'yape' && <>YAPE · <span className="text-ok">pagado en línea ✓</span></>}
                     {o.payment_method === 'tarjeta' && <>TARJETA · <span className="text-ok">pagado en línea ✓</span></>}
                     {o.payment_method === 'yape_manual' && 'YAPE · con constancia'}
+                    {o.payment_method === 'plin_manual' && 'PLIN · con constancia'}
                     {o.payment_method === 'efectivo' && 'EFECTIVO · cobrar al entregar'}
                     {o.payment_id && <span className="block text-[11px] font-normal text-gris">Op. {o.payment_id}</span>}
                   </span>
-                  {o.payment_method === 'yape_manual' && o.voucher_url && (
+                  {(o.payment_method === 'yape_manual' || o.payment_method === 'plin_manual') && o.voucher_url && (
                     <button onClick={() => setVoucher(o.voucher_url)} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white px-3 py-1.5 text-xs font-bold text-guinda shadow-sm"><Eye size={14} /> Ver constancia</button>
                   )}
                 </div>
-                {o.status === 'enviado' && o.payment_method === 'yape_manual' && <p className="mt-2 text-xs text-gris">Verifica en tu app de Yape que llegaron {soles(o.total)} antes de aceptar.</p>}
+                {o.status === 'enviado' && (o.payment_method === 'yape_manual' || o.payment_method === 'plin_manual') && <p className="mt-2 text-xs text-gris">Verifica en tu app de {o.payment_method === 'plin_manual' ? 'Plin' : 'Yape'} que llegaron {soles(o.total)} antes de aceptar.</p>}
                 {o.status === 'enviado' && o.paid_at && <p className="mt-2 text-xs text-ok">Mercado Pago ya confirmó el cobro de {soles(o.total)}.</p>}
+                {o.mode === 'delivery' && o.status === 'en_camino' && (
+                  o.llegada_at
+                    ? <p className="mt-3 flex items-center gap-2 rounded-2xl bg-[#FFF0EA] px-3 py-2 text-[13px] font-semibold text-cafe" data-testid="llegada-avisada">📍 Avisaste la llegada a las {hora(o.llegada_at)}. Cuando lo reciba, márcalo como entregado.</p>
+                    : <Button variant="secondary" className="mt-3" loading={busyId === `ll-${o.id}`} onClick={async () => {
+                        setBusyId(`ll-${o.id}`)
+                        try { await api.avisarLlegada(o.id); toast('Le avisamos al comensal que su pedido llegó 📍'); await load() } catch (e) { toast(mensajeError(e), 'error') } finally { setBusyId(null) }
+                      }}>📍 Ya llegué a la dirección · avisar al comensal</Button>
+                )}
                 {n && (
                   <div className="mt-3 flex gap-2">
                     {['enviado', 'aceptado'].includes(o.status) && <Button variant="secondary" full={false} onClick={() => setReject(o)}>Rechazar</Button>}
                     <Button onClick={() => advance(o)} loading={busyId === o.id} className="flex-1">{nextActionLabel(n, o.mode)}</Button>
                   </div>
                 )}
-                {o.rating && <p className="mt-3 text-sm"><span className="text-[#E9A23B]">{'★'.repeat(o.rating)}</span> {o.review && <span className="text-gris">“{o.review}”</span>}</p>}
+                {o.rating && <p className="mt-3 flex flex-wrap items-center gap-1.5 text-sm"><span className="text-[12px] font-bold text-gris">Te dio</span><Ollitas value={o.rating} size={14} /> {o.review && <span className="text-gris">“{o.review}”</span>}</p>}
+                {o.status === 'entregado' && <CalificarComensal o={o} yaDado={dados[o.id]} onDone={(v) => { setDados({ ...dados, [o.id]: v }); api.reputacion([o.comensal_id]).then((r) => setRep((x) => ({ ...x, ...r }))).catch(() => {}) }} />}
               </article>
             )
           })}
@@ -458,11 +479,11 @@ export function MamitaSales() {
   const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(now); d.setDate(d.getDate() - (6 - i)); return limaDay(d) })
   const perDay = days.map((day) => done.filter((o) => limaDay(o.created_at) === day).reduce((a, o) => a + o.total, 0))
   const max = Math.max(1, ...perDay)
-  const [pct, setPct] = useState(2)
-  useEffect(() => { api.comisionPct().then(setPct).catch(() => {}) }, [])
+  const [porPlato, setPorPlato] = useState(3)
+  useEffect(() => { api.comisionPlato().then(setPorPlato).catch(() => {}) }, [])
   const ult30 = done.filter((o) => (now.getTime() - new Date(o.created_at).getTime()) / 86400000 < 30)
   const platos30 = ult30.reduce((a, o) => a + o.subtotal, 0)
-  const comision30 = ult30.reduce((a, o) => a + (o.comision ?? Math.round(o.subtotal * pct) / 100), 0)
+  const comision30 = ult30.reduce((a, o) => a + (o.comision ?? Math.min(o.subtotal, porPlato * o.items.reduce((b, i) => b + i.qty, 0))), 0)
   const delivery30 = ult30.reduce((a, o) => a + o.delivery_cost, 0)
   const top = Object.entries(done.flatMap((o) => o.items).reduce<Record<string, number>>((acc, i) => ({ ...acc, [i.dish_name]: (acc[i.dish_name] ?? 0) + i.qty }), {}))
     .sort((a, b) => b[1] - a[1]).slice(0, 3)
@@ -488,7 +509,7 @@ export function MamitaSales() {
               <div className="flex justify-between"><span className="text-gris">Delivery (es tuyo)</span><span>+ {soles(delivery30)}</span></div>
               <div className="flex justify-between border-t border-borde pt-1 font-extrabold"><span>Recibes</span><span className="text-guinda" data-testid="recibe-mamita">{soles(platos30 - comision30 + delivery30)}</span></div>
             </div>
-            <p className="mt-1.5 text-[11.5px] text-gris">La comisión actual de MAMAYS es <b>{pct} %</b> de los platos (cada pedido conserva la de su fecha). Los descuentos con monedas los paga MAMAYS: no se restan de lo tuyo.</p>
+            <p className="mt-1.5 text-[11.5px] text-gris">La comisión de MAMAYS es <b>S/ {porPlato} por plato</b> (cada pedido conserva la de su fecha). Los descuentos con monedas los paga MAMAYS: no se restan de lo tuyo.</p>
           </Card>
           <Card className="mt-4">
             <div className="mb-3 text-sm font-bold">Últimos 7 días</div>
@@ -559,8 +580,9 @@ export function MamitaProfile() {
 
   async function save() {
     if (!celularValido(f.phone) || !celularValido(f.yape_phone)) return toast('Revisa los números de celular y Yape', 'error')
+    if (f.plin_phone && !celularValido(f.plin_phone)) return toast('Revisa el número de Plin (9 dígitos)', 'error')
     setBusy(true)
-    try { const p = await api.updateProfile({ ...f, phone: f.phone.replace(/\D/g, ''), yape_phone: f.yape_phone.replace(/\D/g, '') }); setProfile(p); setF(p); setEdit(false); toast('Perfil actualizado') }
+    try { const p = await api.updateProfile({ ...f, phone: f.phone.replace(/\D/g, ''), yape_phone: f.yape_phone.replace(/\D/g, ''), plin_phone: (f.plin_phone ?? '').replace(/\D/g, '') }); setProfile(p); setF(p); setEdit(false); toast('Perfil actualizado') }
     catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
   }
 
@@ -587,6 +609,19 @@ export function MamitaProfile() {
         <Eyebrow className="mt-4">Este es tu espacio, mamita</Eyebrow>
         <h1 className="mt-1 font-serif text-[32px] font-bold leading-tight">{p.full_name}</h1>
         <div className="text-sm text-gris"><Stars value={rating.r} count={rating.c} /> · {p.zone}</div>
+        {/* v3.0: siempre a la mano, junto a su perfil */}
+        <Link to="/mamita/bienvenida?ver=1" data-testid="abrir-bienvenida"
+          className="mt-4 flex items-center gap-3 rounded-[22px] bg-gradient-to-br from-coral to-guinda p-3.5 text-white shadow-[0_10px_24px_-12px_rgb(211_52_52/0.8)]">
+          <span className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/20">
+            <span className="absolute inset-0 animate-ping rounded-2xl bg-white/15" />
+            <PlayCircle size={30} />
+          </span>
+          <span className="flex-1">
+            <b className="block font-serif text-xl leading-tight">Bienvenida y tu guía</b>
+            <span className="text-[13px] text-white/90">🎬 Video · 🃏 9 tarjetas</span>
+          </span>
+          <ChevronRight />
+        </Link>
         {!edit ? (
           <>
             {p.bio && <p className="mt-3 text-[15px] text-gris">{p.bio}</p>}
@@ -599,9 +634,12 @@ export function MamitaProfile() {
             <Card tone="crema" className="mt-3 space-y-2 text-sm">
               <div><div className="text-[10px] font-bold uppercase tracking-wider text-gris">Zona pública</div>{p.public_zone_label || p.zone}</div>
               <div><div className="text-[10px] font-bold uppercase tracking-wider text-gris">Yape</div>{p.yape_name} · {p.yape_phone}</div>
+              <div><div className="text-[10px] font-bold uppercase tracking-wider text-gris">Plin</div>{p.plin_phone ? `${p.plin_name || p.full_name} · ${p.plin_phone}` : 'Aún no registras tu Plin (opcional)'}</div>
               <div><div className="text-[10px] font-bold uppercase tracking-wider text-gris">Contacto</div>{p.phone}</div>
             </Card>
             <p className="mt-4 font-serif text-lg font-bold">{rating.n} platitos publicados</p>
+            <MiDesempeno reviews={reviews} dishNames={dishNames} />
+            <NormasCasa />
 
             <section className="mt-6" aria-labelledby="resenas-mamita">
               <div className="flex items-end justify-between">
@@ -651,6 +689,8 @@ export function MamitaProfile() {
             <div className="grid grid-cols-2 gap-3">
               <Field label="Titular Yape"><input className="field-input" value={f.yape_name} onChange={(e) => set('yape_name', e.target.value)} /></Field>
               <Field label="Número Yape"><input className="field-input" inputMode="tel" value={f.yape_phone} onChange={(e) => set('yape_phone', e.target.value)} /></Field>
+              <Field label="Titular Plin (opcional)"><input className="field-input" value={f.plin_name ?? ''} onChange={(e) => set('plin_name', e.target.value)} data-testid="plin-nombre" /></Field>
+              <Field label="Número Plin (opcional)"><input className="field-input" inputMode="tel" value={f.plin_phone ?? ''} onChange={(e) => set('plin_phone', e.target.value)} data-testid="plin-numero" /></Field>
             </div>
             <Field label="Presentación personal"><textarea className="field-input min-h-24" value={f.bio} onChange={(e) => set('bio', e.target.value)} /></Field>
             <Field label="Tu cocina y ambiente"><textarea className="field-input min-h-24" value={f.home_description} onChange={(e) => set('home_description', e.target.value)} /></Field>

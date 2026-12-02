@@ -19,9 +19,32 @@ export const PHOTOS = {
   jugoQuinua: { file: 'Jugo de Quinua.jpg', title: 'Jugo de quinua' },
 } satisfies Record<string, RealPhoto>
 
-/** URL directa (miniatura de 800 px) vía Special:FilePath, el enlace estable que recomienda Commons */
-export const photoUrl = (p: RealPhoto, width = 800) =>
+/** Foto incluida DENTRO de la app (la descarga scripts/descargar-fotos.mjs al compilar): se ve sin internet */
+export const photoUrl = (p: RealPhoto) => {
+  const slug = (Object.keys(PHOTOS) as (keyof typeof PHOTOS)[]).find((k) => PHOTOS[k].file === p.file)
+  return slug ? `fotos/${slug}.jpg` : photoRemota(p)
+}
+
+/** La misma foto desde internet (Wikimedia Commons, tamaño estándar 960 px) */
+export const photoRemota = (p: RealPhoto, width = 960) =>
   `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(p.file.replace(/ /g, '_'))}?width=${width}`
+
+/** Si la foto local no está (p. ej. se compiló sin internet), su respaldo en internet */
+export function respaldoRemoto(src: string): string | null {
+  const m = /^(?:\.\/)?fotos\/([A-Za-z0-9]+)\.jpg$/.exec(src)
+  if (!m) return null
+  const p = (PHOTOS as Record<string, RealPhoto>)[m[1]]
+  return p ? photoRemota(p) : null
+}
+
+/** Datos guardados por versiones anteriores (enlace de Wikimedia) → foto incluida en la app */
+export function aFotoLocal(src: string): string {
+  const m = /Special:FilePath\/([^?]+)/.exec(src)
+  if (!m) return src
+  const file = decodeURIComponent(m[1]).replace(/_/g, ' ')
+  const p = Object.values(PHOTOS).find((x) => x.file === file)
+  return p ? photoUrl(p) : src
+}
 
 export const photoPage = (p: RealPhoto) =>
   `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(p.file.replace(/ /g, '_'))}`

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ChevronRight, DoorOpen, MapPin, Phone, ReceiptText, Store, Truck, Users } from 'lucide-react'
+import { ChefHat, ChevronRight, CookingPot, DoorOpen, Lock, MapPin, Phone, ReceiptText, RotateCcw, Store, Trophy, Truck, Users, UtensilsCrossed } from 'lucide-react'
 import { api, mensajeError } from '../../data'
-import { useAuth, useToast } from '../../context/AppContext'
-import { ACTIVE_STATUSES, ALERGENOS, PAYMENT_LABEL, STATUS_LABEL, ZONAS } from '../../lib/constants'
-import type { Order } from '../../lib/types'
+import { useAuth, useCart, useToast } from '../../context/AppContext'
+import { mensajeCerrado, useCierre } from '../../context/Cierre'
+import { Ollitas, Tenedores } from '../../components/Cocina'
+import { ACTIVE_STATUSES, ALERGENOS, PAYMENT_LABEL, STATUS_LABEL, ZONAS, ZONA_COORDS } from '../../lib/constants'
+import type { DishView, MamitaPublic, Order, Reputacion } from '../../lib/types'
 import { celularValido, fechaHora, soles } from '../../lib/format'
 import { AvisoSalida, OrderItems, OrderTimeline, OrderTotals, StatusBadge } from '../../components/orders'
 import { CREDITS, photoPage } from '../../data/realPhotos'
@@ -12,6 +14,8 @@ import { Avatar, BackButton, Button, Card, CheckGrid, DishPhoto, EmptyState, Eye
 import { StarsInput, StarsRow } from '../../components/reviews'
 import { PerfilResumen } from './PerfilResumen'
 import { RouteCard } from '../../components/RouteCard'
+import { SeguimientoDelivery } from '../../components/SeguimientoDelivery'
+import { RegistroAvisos } from '../../components/RegistroAvisos'
 import type { LatLng } from '../../lib/route'
 
 /* ===================== MIS PEDIDOS ===================== */
@@ -31,12 +35,139 @@ export function MyOrders() {
         <>
           {active.length > 0 && <h2 className="mb-2 text-sm font-extrabold text-guinda">EN CURSO</h2>}
           <div className="space-y-3">{active.map((o) => <OrderRow key={o.id} o={o} highlight />)}</div>
-          {past.length > 0 && <h2 className="mb-2 mt-6 text-sm font-extrabold text-gris">HISTORIAL</h2>}
-          <div className="space-y-3">{past.map((o) => <OrderRow key={o.id} o={o} />)}</div>
+          {past.length > 0 && <div className="mt-6"><HistorialPedidos orders={past} /></div>}
         </>
       )}
     </Screen>
   )
+}
+
+type FiltroHist = 'todos' | 'entregado' | 'cancelado' | 'mes'
+/** Historial completo de pedidos del comensal: filtros, resumen y “Volver a pedir” */
+export function HistorialPedidos({ orders }: { orders: Order[] }) {
+  const [f, setF] = useState<FiltroHist>('todos')
+  const [cuantos, setCuantos] = useState(12)
+  const cart = useCart()
+  const cierre = useCierre()
+  const nav = useNavigate()
+  const { toast } = useToast()
+  const mes = new Date().toISOString().slice(0, 7)
+  const lista = orders.filter((o) => f === 'todos' || (f === 'entregado' ? o.status === 'entregado' : f === 'cancelado' ? ['cancelado', 'rechazado', 'expirado'].includes(o.status) : o.created_at.slice(0, 7) === mes))
+  const entregados = orders.filter((o) => o.status === 'entregado')
+  const gastado = entregados.reduce((a, o) => a + o.total, 0)
+  async function repetir(o: Order) {
+    if (!cierre.abierto) return toast(mensajeCerrado(cierre.horaCierre), 'error')
+    const ds = await Promise.all(o.items.map((i) => api.getDish(i.dish_id).catch(() => null)))
+    let n = 0
+    o.items.forEach((i, k) => { const d = ds[k]; if (d && d.available > 0) { cart.add(d.id, d.mamita_id, Math.min(i.qty, d.available), i.extras.map((x) => x.id).filter((x) => d.extras.some((e) => e.id === x))); n++ } })
+    if (!n) return toast('Esos platos no están en el menú de hoy', 'info')
+    toast(n === o.items.length ? '¡Listo! Lo pusimos en tu carrito' : 'Agregamos los platos que hay hoy', 'ok')
+    nav('/comensal/carrito')
+  }
+  return (
+    <section aria-label="Historial de pedidos" data-testid="historial">
+      <h2 className="mb-2 flex items-center gap-2 text-sm font-extrabold text-gris"><ReceiptText size={15} /> HISTORIAL DE PEDIDOS</h2>
+      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+        {[[String(orders.length), 'pedidos'], [String(entregados.length), 'entregados'], [soles(gastado), 'en almuercitos']].map(([v, l]) => (
+          <div key={l} className="rounded-2xl border border-borde bg-white px-2 py-2.5"><div className="text-[17px] font-extrabold text-cafe">{v}</div><div className="text-[11px] text-gris">{l}</div></div>
+        ))}
+      </div>
+      <div className="no-scrollbar mb-3 flex gap-2 overflow-x-auto" role="tablist" aria-label="Filtrar historial">
+        {([['todos', 'Todos'], ['entregado', 'Entregados'], ['cancelado', 'Cancelados'], ['mes', 'Este mes']] as [FiltroHist, string][]).map(([k, t]) => (
+          <button key={k} role="tab" aria-selected={f === k} onClick={() => { setF(k); setCuantos(12) }}
+            className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-bold ${f === k ? 'border-guinda bg-guinda text-white' : 'border-borde bg-white text-cafe'}`}>{t}</button>
+        ))}
+      </div>
+      {lista.length === 0 ? <p className="rounded-2xl bg-crema-200 p-4 text-center text-sm text-gris">No hay pedidos con este filtro.</p> : (
+        <div className="space-y-3">
+          {lista.slice(0, cuantos).map((o) => (
+            <div key={o.id}>
+              <OrderRow o={o} />
+              {o.status === 'entregado' && (
+                <button onClick={() => repetir(o)} disabled={!cierre.abierto}
+                  className="-mt-2 ml-auto flex items-center gap-1.5 rounded-b-2xl bg-guinda-50 px-4 pb-2 pt-3 text-xs font-bold text-guinda disabled:text-gris">
+                  {cierre.abierto ? <><RotateCcw size={13} /> Volver a pedir</> : <><Lock size={13} /> Volver a pedir mañana</>}
+                </button>
+              )}
+            </div>
+          ))}
+          {lista.length > cuantos && <Button variant="secondary" onClick={() => setCuantos(cuantos + 12)}>Ver {Math.min(12, lista.length - cuantos)} pedidos más</Button>}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** Lo mejor de MAMAYS: mamitas con más ollitas y platitos con más tenedores */
+function MejorCalificados() {
+  const [ms, setMs] = useState<MamitaPublic[] | null>(null)
+  const [ds, setDs] = useState<DishView[]>([])
+  useEffect(() => {
+    api.listMamitas().then(setMs).catch(() => setMs([]))
+    api.listDishes().then(setDs).catch(() => {})
+  }, [])
+  const topM = useMemo(() => (ms ?? []).filter((m) => m.rating != null && m.rating_count >= 1).sort((a, b) => b.rating! - a.rating! || b.rating_count - a.rating_count).slice(0, 5), [ms])
+  const topD = useMemo(() => ds.filter((d) => d.rating != null).sort((a, b) => b.rating! - a.rating! || b.review_count - a.review_count).slice(0, 6), [ds])
+  if (!ms) return null
+  return (
+    <>
+      <section className="mt-6" data-testid="top-mamitas">
+        <h3 className="flex items-center gap-2 font-serif text-xl font-bold"><ChefHat size={20} className="text-guinda" /> Mamitas mejor calificadas</h3>
+        <p className="text-xs text-gris">Las cocinas con más ollitas de Puno</p>
+        <ol className="mt-3 space-y-2">
+          {topM.map((m, i) => (
+            <li key={m.id}><Link to={`/comensal/mamita/${m.id}`} className="flex items-center gap-3 rounded-2xl border border-borde bg-white p-2.5">
+              <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-extrabold ${i === 0 ? 'bg-[#F2B544] text-white' : 'bg-crema-200 text-cafe'}`}>{i === 0 ? <Trophy size={14} /> : i + 1}</span>
+              <Avatar name={m.full_name} url={m.avatar_url} size={40} />
+              <span className="min-w-0 flex-1"><b className="block truncate text-sm">{m.full_name}</b><Ollitas value={m.rating} count={m.rating_count} size={13} /></span>
+              <ChevronRight size={16} className="text-gris" />
+            </Link></li>
+          ))}
+          {topM.length === 0 && <li className="text-sm text-gris">Aún no hay calificaciones.</li>}
+        </ol>
+      </section>
+      <section className="mt-6" data-testid="top-platos">
+        <h3 className="flex items-center gap-2 font-serif text-xl font-bold"><CookingPot size={20} className="text-guinda" /> Platitos mejor calificados</h3>
+        <div className="no-scrollbar -mx-5 mt-3 flex gap-3 overflow-x-auto px-5 pb-1">
+          {topD.map((d) => (
+            <Link key={d.id} to={`/comensal/plato/${d.id}`} className="w-40 shrink-0 overflow-hidden rounded-2xl border border-borde bg-white">
+              <DishPhoto src={d.photos[0]} alt={d.name} className="aspect-[4/3] w-full object-cover" />
+              <div className="p-2.5"><b className="line-clamp-2 text-[13px] leading-tight">{d.name}</b>
+                <div className="mt-1"><Tenedores value={d.rating} size={12} /></div>
+                <div className="mt-0.5 truncate text-[11px] text-gris">{d.mamita_name} · <b className="text-guinda">{soles(d.price)}</b></div></div>
+            </Link>
+          ))}
+          {topD.length === 0 && <p className="text-sm text-gris">Aún no hay platos calificados.</p>}
+        </div>
+      </section>
+    </>
+  )
+}
+
+/** La reputación del comensal: tenedores que le dieron las mamitas */
+function MiReputacion({ id }: { id: string }) {
+  const [r, setR] = useState<Reputacion | null | undefined>(undefined)
+  useEffect(() => { api.reputacion([id]).then((x) => setR(x[id] ?? null)).catch(() => setR(null)) }, [id])
+  if (r === undefined) return null
+  return (
+    <div className="mt-4 flex items-center gap-3 rounded-2xl border border-borde bg-white p-3.5" data-testid="mi-reputacion">
+      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-crema-200 text-cafe"><UtensilsCrossed size={21} /></span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[12px] font-bold text-gris">Tu reputación como comensal</div>
+        {r ? <><Tenedores value={r.promedio} count={r.total} etiqueta size={16} /><p className="text-[11.5px] text-gris">Tenedores que te dieron las mamitas por puntualidad y buen trato.</p></>
+          : <p className="text-sm text-cafe">Aún sin tenedores. Las mamitas te califican después de entregarte un pedido.</p>}
+      </div>
+    </div>
+  )
+}
+
+/** Historial dentro del perfil */
+function HistorialPerfil() {
+  const [orders, setOrders] = useState<Order[] | null>(null)
+  useEffect(() => { api.listMyOrders().then(setOrders).catch(() => setOrders([])) }, [])
+  if (!orders) return <Loading />
+  if (!orders.length) return <EmptyState icon={<ReceiptText />} title="Aún no tienes pedidos" text="Tu historial aparecerá aquí." />
+  return <HistorialPedidos orders={orders} />
 }
 
 function OrderRow({ o, highlight }: { o: Order; highlight?: boolean }) {
@@ -68,8 +199,10 @@ export function OrderDetail() {
   const [dishRates, setDishRates] = useState<Record<string, { rating: number; body: string }>>({})
   const [busy, setBusy] = useState(false)
   const [askCancel, setAskCancel] = useState(false)
+  const { profile } = useAuth()
   const load = useCallback(() => api.getOrder(id!).then(setO).catch(() => setO(null)), [id])
-  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [load])
+  useEffect(() => { load(); const t = setInterval(load, 6000); return () => clearInterval(t) }, [load])
+  useEffect(() => api.suscribirCambios(() => { void load() }), [load])
   // antes de que acepte: zona aproximada de la mamita para estimar la distancia
   const [mamitaPos, setMamitaPos] = useState<LatLng | null>(null)
   const mamitaId = o?.mamita_id
@@ -80,6 +213,8 @@ export function OrderDetail() {
 
   if (o === undefined) return <Screen><Loading /></Screen>
   if (!o) return <Screen><EmptyState icon={<ReceiptText />} title="Pedido no encontrado" text="" /></Screen>
+  const zc = profile?.zone ? ZONA_COORDS[profile.zone] : undefined
+  const zonaMia: LatLng | null = zc ? { lat: zc[0], lng: zc[1] } : null
 
   async function cancel() {
     setAskCancel(false)
@@ -112,12 +247,18 @@ export function OrderDetail() {
 
       {o.status === 'reservado' && (
         <div className="mt-4 rounded-2xl bg-[#fff4ea] p-4 text-sm text-[#9a4b0f]">
-          {o.payment_method === 'yape_manual' ? 'Falta adjuntar tu constancia de Yape.' : 'Falta completar el pago de tu pedido.'}
-          <Button className="mt-3" onClick={() => nav(`/comensal/pago/${o.id}`)}>{o.payment_method === 'yape_manual' ? 'Adjuntar constancia' : 'Completar pago'}</Button>
+          {o.payment_method === 'yape_manual' ? 'Falta adjuntar tu constancia de Yape.' : o.payment_method === 'plin_manual' ? 'Falta adjuntar tu constancia de Plin.' : 'Falta completar el pago de tu pedido.'}
+          <Button className="mt-3" onClick={() => nav(`/comensal/pago/${o.id}`)}>{o.payment_method === 'yape_manual' || o.payment_method === 'plin_manual' ? 'Adjuntar constancia' : 'Completar pago'}</Button>
         </div>
       )}
 
       <AvisoSalida o={o} />
+      {o.mode === 'delivery' && ACTIVE_STATUSES.includes(o.status) && o.status !== 'reservado' && (
+        <SeguimientoDelivery o={o} cocina={mamitaPos}
+          destino={o.delivery_lat != null && o.delivery_lng != null ? { lat: o.delivery_lat, lng: o.delivery_lng } : zonaMia}
+          destinoAprox={o.delivery_lat == null} />
+      )}
+      <RegistroAvisos o={o} />
       <Card className="mt-5"><OrderTimeline order={o} /></Card>
 
       {o.mode !== 'delivery' && ACTIVE_STATUSES.includes(o.status) && (
@@ -182,7 +323,7 @@ export function OrderDetail() {
                     <div className="text-sm font-bold">{p.dish_name}</div>
                   </div>
                   <p className="mt-1 text-[11px] text-gris">Sabor, porción, presentación</p>
-                  <div className="mt-1"><StarsInput value={dishRates[p.dish_id]?.rating ?? 0} label={`Calificación de ${p.dish_name}`}
+                  <div className="mt-1"><StarsInput tipo="tenedor" value={dishRates[p.dish_id]?.rating ?? 0} label={`Calificación de ${p.dish_name}`}
                     onChange={(n) => setDishRates((x) => ({ ...x, [p.dish_id]: { rating: n, body: x[p.dish_id]?.body ?? '' } }))} /></div>
                   <textarea className="field-input mt-2 min-h-14 text-sm" placeholder="Comentario del plato (opcional, será público)" maxLength={500}
                     value={dishRates[p.dish_id]?.body ?? ''} onChange={(e) => setDishRates((x) => ({ ...x, [p.dish_id]: { rating: x[p.dish_id]?.rating ?? 0, body: e.target.value } }))} />
@@ -213,7 +354,7 @@ export function ComensalProfile() {
   const [f, setF] = useState(() => ({ ...profile!, allergies: profile!.allergies.length ? profile!.allergies : ['Ninguna'] }))
   const [busy, setBusy] = useState(false)
   const [credits, setCredits] = useState(false)
-  const [tab, setTab] = useState<'resumen' | 'datos'>('resumen')
+  const [tab, setTab] = useState<'resumen' | 'historial' | 'datos'>('resumen')
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
 
   async function save() {
@@ -231,13 +372,14 @@ export function ComensalProfile() {
         <Avatar name={f.full_name} url={f.avatar_url} size={72} />
         <div><div className="eyebrow">Mi perfil</div><h1 className="font-serif text-[26px] font-bold leading-tight">{profile!.full_name}</h1><p className="text-sm text-gris">{profile!.email}</p></div>
       </div>
-      <div className="mb-4 grid grid-cols-2 gap-1 rounded-2xl bg-crema-200 p-1" role="tablist">
-        {([['resumen', 'Sobre mí'], ['datos', 'Mis datos']] as const).map(([k, l]) => (
+      <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl bg-crema-200 p-1" role="tablist">
+        {([['resumen', 'Sobre mí'], ['historial', 'Historial'], ['datos', 'Mis datos']] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`rounded-xl py-2 text-sm font-bold ${tab === k ? 'bg-white text-guinda shadow-sm' : 'text-cafe'}`}>{l}</button>
         ))}
       </div>
-      {tab === 'resumen' ? <PerfilResumen profile={profile!} /> : (
+      {tab === 'resumen' ? <><PerfilResumen profile={profile!} /><MiReputacion id={profile!.id} /><MejorCalificados /></>
+        : tab === 'historial' ? <HistorialPerfil /> : (
       <div className="space-y-4">
         <Field label="Foto de perfil" optional><ImagePicker images={f.avatar_url ? [f.avatar_url] : []} onChange={(v) => set('avatar_url', v[0] ?? '')} max={1} kind="avatar" label="Subir foto" /></Field>
         <Field label="Nombres y apellidos"><input className="field-input" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} /></Field>

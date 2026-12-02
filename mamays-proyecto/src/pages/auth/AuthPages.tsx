@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { ChevronDown, ChevronRight, Eye, EyeOff, Heart, MailCheck, Target } from 'lucide-react'
+import { ChefHat, ChevronDown, ChevronRight, Eye, EyeOff, MailCheck, UtensilsCrossed } from 'lucide-react'
+import { Aguayo, Aji, Choclo, Cubiertos, Hoja } from '../../components/Decor'
+import { PHOTOS, photoUrl } from '../../data/realPhotos'
 import { api, mensajeError } from '../../data'
 import { useAuth, useToast } from '../../context/AppContext'
 import { ALERGENOS, ZONAS } from '../../lib/constants'
 import { inicioDe, type Role } from '../../lib/types'
-import { celularValido, emailValido, primerNombre } from '../../lib/format'
-import { BackButton, Button, CheckGrid, DemoBanner, Eyebrow, Field, Logo } from '../../components/ui'
+import { celularValido, correoDeCelular, correoParaIngresar, emailValido, primerNombre } from '../../lib/format'
+import { BackButton, Button, CheckGrid, DemoBanner, DishPhoto, Eyebrow, Field, Logo } from '../../components/ui'
 
 const home = (r: Role) => inicioDe(r)
 const rolOk = (r?: string): Role => (r === 'mamita' ? 'mamita' : 'comensal')
@@ -25,19 +27,17 @@ export function Welcome() {
       <div className="relative px-6 pb-10 safe-top">
         <div className="pt-5"><Logo light /></div>
 
-        <div className="relative mx-auto mt-6 h-40 w-60" aria-hidden="true">
-          {[0, 1, 2].map((i) => (
-            <svg key={i} viewBox="0 0 20 60" className="steam absolute h-16 w-5" style={{ left: 88 + i * 22, top: -6, animationDelay: `${i * 0.6}s` }}>
-              <path d="M10 58 C2 46 18 36 10 24 C2 12 16 6 10 0" stroke="#fff" strokeOpacity=".7" strokeWidth="3" fill="none" strokeLinecap="round" />
-            </svg>
+        {/* Mesa servida: platos reales de Puno y stickers de cocina */}
+        <div className="relative mx-auto mt-5 h-[210px] w-full max-w-[340px]" aria-hidden="true">
+          {[{ p: PHOTOS.chairo, w: 150, l: '50%', t: 34, z: 3 }, { p: PHOTOS.pejerrey, w: 100, l: '14%', t: 10, z: 2 }, { p: PHOTOS.olluquitoPollo, w: 96, l: '84%', t: 96, z: 2 }, { p: PHOTOS.kispinas, w: 70, l: '20%', t: 128, z: 4 }].map((x, i) => (
+            <div key={i} className="plato absolute -translate-x-1/2" style={{ width: x.w, height: x.w, left: x.l, top: x.t, zIndex: x.z }}>
+              <DishPhoto src={photoUrl(x.p)} alt="" className="h-full w-full rounded-full object-cover" />
+            </div>
           ))}
-          <svg viewBox="0 0 240 120" className="absolute bottom-0 h-28 w-60">
-            <ellipse cx="120" cy="30" rx="112" ry="16" fill="#E9B98F" />
-            <ellipse cx="120" cy="28" rx="104" ry="11" fill="#C9763A" />
-            <circle cx="92" cy="28" r="7" fill="#7FB069" /><circle cx="146" cy="26" r="6" fill="#7FB069" /><circle cx="122" cy="31" r="5" fill="#F2C14E" />
-            <path d="M8 30 Q120 160 232 30 Z" fill="#FFF8F2" />
-            <path d="M40 74 Q120 96 200 74" stroke="#EFDCDC" strokeWidth="4" fill="none" strokeLinecap="round" />
-          </svg>
+          <Cubiertos size={46} className="flotar absolute right-[4%] top-0 z-[5]" style={{ ['--r' as string]: '10deg' }} />
+          <Aji size={40} className="flotar absolute bottom-0 left-[46%] z-[5]" style={{ ['--r' as string]: '-15deg', animationDelay: '.7s' }} />
+          <Choclo size={42} className="flotar absolute left-0 top-[70px] z-[5]" style={{ ['--r' as string]: '-12deg', animationDelay: '1.3s' }} />
+          <Hoja size={30} className="flotar absolute right-[30%] top-[2px] z-[5]" style={{ animationDelay: '.3s' }} />
         </div>
 
         <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/50 px-4 py-1.5 text-sm font-semibold">
@@ -50,8 +50,8 @@ export function Welcome() {
         <p className="mt-3 text-[15px] text-white/90">¡Qué alegría tenerte aquí! Cuéntanos, ¿cómo deseas ingresar?</p>
 
         <div className="mt-6 space-y-3">
-          <RoleCard to="/acceso/comensal" icon={<Target size={24} />} title="Soy comensal" text="Quiero descubrir platitos caseros y disfrutar de un rico almuerzo" />
-          <RoleCard to="/acceso/mamita" icon={<Heart size={24} />} title="Soy mamita" text="Quiero compartir mis platitos y ganar un dinerito desde casa" />
+          <RoleCard to="/acceso/comensal" icon={<UtensilsCrossed size={24} />} title="Soy comensal" text="Quiero descubrir platitos caseros y disfrutar de un rico almuerzo" />
+          <RoleCard to="/acceso/mamita" icon={<ChefHat size={24} />} title="Soy mamita" text="Quiero compartir mis platitos y ganar un dinerito desde casa" />
         </div>
 
         <p className="mt-8 text-center font-serif text-[15px] italic text-white/90">
@@ -59,6 +59,7 @@ export function Welcome() {
         </p>
         <Link to="/ingresar/admin" className="mt-6 block text-center text-[12px] font-semibold text-white/75 underline">Acceso para el administrador</Link>
       </div>
+      <Aguayo alto={14} />
     </div>
   )
 }
@@ -123,15 +124,20 @@ export function Login() {
   async function submit(e: FormEvent) {
     e.preventDefault()
     setErr('')
-    if (!emailValido(email)) return setErr('Escribe un correo válido.')
+    // la mamita puede ingresar con su celular (o con el correo con el que se registró antes)
+    const conCelular = rol === 'mamita' && !email.includes('@')
+    if (conCelular ? !celularValido(email) : !emailValido(email)) return setErr(conCelular ? 'Escribe tu celular de 9 dígitos (empieza en 9).' : 'Escribe un correo válido.')
     setBusy(true)
     try {
-      const p = await api.signIn(email, pass)
+      const p = await api.signIn(rol === 'mamita' ? correoParaIngresar(email) : email, pass)
       setProfile(p)
       toast(`¡Qué alegría tenerte de vuelta, ${primerNombre(p.full_name)}!`)
       if (p.role !== rol) toast(`Esta cuenta es de ${p.role}; te llevamos a su espacio.`, 'info')
       nav(home(p.role), { replace: true })
-    } catch (e) { setErr(mensajeError(e)) } finally { setBusy(false) }
+    } catch (e) {
+      const m = mensajeError(e)
+      setErr(conCelular && /incorrectos/.test(m) ? 'Celular o contraseña incorrectos.' : m)
+    } finally { setBusy(false) }
   }
 
   return (
@@ -139,9 +145,15 @@ export function Login() {
       <Eyebrow>{rol === 'admin' ? 'Administrador de MAMAYS' : `Tu espacio de ${rol}`}</Eyebrow>
       <h1 className="mt-2 font-serif text-[32px] font-bold leading-tight">{rol === 'admin' ? 'Panel de ventas' : 'Hola de nuevo'}</h1>
       <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
-        <Field label="Correo electrónico">
-          <input className="field-input" type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-        </Field>
+        {rol === 'mamita' ? (
+          <Field label="Tu celular" hint="El número con el que te registraste">
+            <input className="field-input" inputMode="tel" autoComplete="tel" placeholder="9XX XXX XXX" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="login-celular" />
+          </Field>
+        ) : (
+          <Field label="Correo electrónico">
+            <input className="field-input" type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+        )}
         <div>
           <label htmlFor="login-pass" className="mb-1.5 block text-[13px] font-bold text-tinta">Contraseña</label>
           <div className="relative">
@@ -162,36 +174,117 @@ export function Login() {
   )
 }
 
-/* ===================== RECUPERAR CONTRASEÑA ===================== */
+/* ===================== RECUPERAR CONTRASEÑA =====================
+   1) escribe su correo → le llega un correo con un CÓDIGO (y un enlace)
+   2) escribe el código y su nueva contraseña aquí mismo → entra.
+   El código funciona en el APK, en la web y en el archivo HTML (el enlace solo en la web publicada). */
 export function ForgotPassword() {
+  const { setProfile } = useAuth()
+  const { toast } = useToast()
+  const nav = useNavigate()
   const [email, setEmail] = useState('')
   const [sent, setSent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [celular, setCelular] = useState(false)
+  const [wa, setWa] = useState('')
+  const [codigo, setCodigo] = useState('')
+  const [nueva, setNueva] = useState('')
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!emailValido(email)) return setErr('Escribe un correo válido.')
+    // las mamás que se registraron con su celular: el equipo MAMAYS les ayuda por WhatsApp
+    if (!email.includes('@') && celularValido(email)) {
+      setCelular(true)
+      api.contacto().then((c) => setWa(c.whatsapp)).catch(() => {})
+      return
+    }
+    if (!emailValido(email)) return setErr('Escribe tu correo (o tu celular si eres mamita).')
     setBusy(true); setErr('')
     try { await api.resetPassword(email); setSent(true) } catch (e) { setErr(mensajeError(e)) } finally { setBusy(false) }
+  }
+  async function guardar(e: FormEvent) {
+    e.preventDefault()
+    setErr('')
+    if (!/^\d{6,8}$/.test(codigo.replace(/\s/g, ''))) return setErr('Escribe el código de 6 números que llegó a tu correo.')
+    if (nueva.length < 6) return setErr('La nueva contraseña necesita mínimo 6 caracteres.')
+    setBusy(true)
+    try {
+      await api.verificarCodigoRecuperacion(email, codigo)
+      const p = await api.cambiarContrasena(nueva)
+      setProfile(p)
+      toast('¡Listo! Ya tienes tu nueva contraseña.')
+      nav(inicioDe(p.role), { replace: true })
+    } catch (e) { setErr(mensajeError(e)) } finally { setBusy(false) }
   }
   return (
     <AuthShell>
       <Eyebrow>Recuperar acceso</Eyebrow>
       <h1 className="mt-2 font-serif text-[30px] font-bold leading-tight">¿Olvidaste tu contraseña?</h1>
-      {sent ? (
-        <div className="mt-6 rounded-2xl bg-[#e8f5ee] p-4 text-sm text-ok">
-          <MailCheck className="mb-2" /> Si existe una cuenta con <b>{email}</b>, te enviamos un enlace para crear una nueva contraseña.
-          {api.mode === 'demo' && <div className="mt-2 text-cafe">(En modo demo no se envían correos.)</div>}
+      {celular ? (
+        <div className="mt-6 rounded-2xl bg-[#e8f5ee] p-4 text-sm text-cafe" data-testid="recuperar-celular">
+          <b className="block text-base text-tinta">Te ayudamos por WhatsApp 💬</b>
+          {wa
+            ? <>Escribe o llama al WhatsApp de MAMAYS: <b className="text-tinta">{wa}</b>. Una persona del equipo te dará una contraseña nueva. No te llega ningún código automático.</>
+            : <>Comunícate con la persona del equipo MAMAYS que te ayudó a registrarte. Ella te dará una contraseña nueva. No te llega ningún código automático.</>}
         </div>
+      ) : sent ? (
+        <form onSubmit={guardar} className="mt-6 space-y-4" noValidate data-testid="recuperar-codigo">
+          <div className="rounded-2xl bg-[#e8f5ee] p-4 text-sm text-cafe">
+            <MailCheck className="mb-2 text-ok" /> Te enviamos un correo a <b>{email}</b>. Copia aquí el <b>código de 6 números</b> que trae.
+            {api.mode === 'demo' && <div className="mt-2">(Modo demo: el código es <b>123456</b>.)</div>}
+          </div>
+          <Field label="Código del correo">
+            <input className="field-input text-center font-mono text-2xl tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={codigo} onChange={(e) => setCodigo(e.target.value)} data-testid="codigo" />
+          </Field>
+          <Field label="Nueva contraseña" hint="Mínimo 6 caracteres">
+            <input className="field-input" type="password" autoComplete="new-password" value={nueva} onChange={(e) => setNueva(e.target.value)} data-testid="nueva-clave" />
+          </Field>
+          {err && <p className="rounded-xl bg-[#fde8e8] px-3 py-2 text-sm font-semibold text-[#a32020]" role="alert">{err}</p>}
+          <Button type="submit" loading={busy}>Guardar nueva contraseña</Button>
+          <button type="button" className="w-full text-sm font-semibold text-guinda" onClick={() => { setSent(false); setCodigo('') }}>¿No llegó? Enviar otro correo</button>
+        </form>
       ) : (
         <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
-          <p className="text-gris">Escribe tu correo y te enviaremos un enlace para crear una nueva.</p>
-          <Field label="Correo electrónico" error={err}>
-            <input className="field-input" type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <p className="text-gris">Escribe tu correo y te enviaremos un código para crear una nueva. Si eres mamita y entras con tu celular, escribe tu celular.</p>
+          <Field label="Correo o celular" error={err}>
+            <input className="field-input" type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="recuperar-dato" />
           </Field>
-          <Button type="submit" loading={busy}>Enviar enlace</Button>
+          <Button type="submit" loading={busy}>Enviar código</Button>
         </form>
       )}
+    </AuthShell>
+  )
+}
+
+/* Llegó desde el ENLACE del correo (web publicada): ya tiene sesión de recuperación, solo pone la nueva contraseña */
+export function NuevaContrasena() {
+  const { setProfile } = useAuth()
+  const { toast } = useToast()
+  const nav = useNavigate()
+  const [nueva, setNueva] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function guardar(e: FormEvent) {
+    e.preventDefault()
+    if (nueva.length < 6) return setErr('Mínimo 6 caracteres.')
+    setBusy(true); setErr('')
+    try {
+      const p = await api.cambiarContrasena(nueva)
+      setProfile(p); toast('¡Listo! Ya tienes tu nueva contraseña.')
+      nav(inicioDe(p.role), { replace: true })
+    } catch (e) { setErr(mensajeError(e)) } finally { setBusy(false) }
+  }
+  return (
+    <AuthShell>
+      <Eyebrow>Recuperar acceso</Eyebrow>
+      <h1 className="mt-2 font-serif text-[30px] font-bold leading-tight">Crea tu nueva contraseña</h1>
+      <form onSubmit={guardar} className="mt-6 space-y-4" noValidate>
+        <Field label="Nueva contraseña" hint="Mínimo 6 caracteres" error={err}>
+          <input className="field-input" type="password" autoComplete="new-password" value={nueva} onChange={(e) => setNueva(e.target.value)} />
+        </Field>
+        <Button type="submit" loading={busy}>Guardar y entrar</Button>
+        <Link to="/recuperar" className="block text-center text-sm font-semibold text-guinda">Usar el código del correo</Link>
+      </form>
     </AuthShell>
   )
 }
@@ -216,7 +309,7 @@ export function Register() {
   function validate() {
     const e: Record<string, string> = {}
     if (f.full_name.trim().split(/\s+/).length < 2) e.full_name = 'Escribe tu nombre y apellido.'
-    if (!emailValido(f.email)) e.email = 'Correo no válido.'
+    if (rol !== 'mamita' && !emailValido(f.email)) e.email = 'Correo no válido.'
     if (f.password.length < 6) e.password = 'Mínimo 6 caracteres.'
     if (!celularValido(f.phone)) e.phone = 'Celular de 9 dígitos que empiece en 9.'
     if (f.address.trim().length < 5) e.address = rol === 'mamita' ? 'Necesaria para coordinar recojos (no se muestra).' : 'Necesaria para tus deliverys.'
@@ -238,13 +331,22 @@ export function Register() {
       const { password, email, ...rest } = f
       const profile = { ...rest, phone: f.phone.replace(/\D/g, ''), yape_phone: f.yape_phone.replace(/\D/g, ''),
         allergies: f.allergies.filter((a) => a !== 'Ninguna') }
-      const r = await api.signUp({ role: rol, email, password, profile })
-      if (r.needsConfirmation) { setConfirm(true); return }
+      // la mamá se registra con su celular: su cuenta usa un correo interno hecho con ese número
+      const acceso = rol === 'mamita' ? correoDeCelular(f.phone) : email
+      const r = await api.signUp({ role: rol, email: acceso, password, profile })
+      if (r.needsConfirmation) {
+        if (rol !== 'mamita') { setConfirm(true); return }
+        // si en Supabase sigue encendida la confirmación por correo, la cuenta de la mamá ya viene confirmada: ingresa directo
+        r.profile = await api.signIn(acceso, password)
+      }
       setProfile(r.profile)
       // la mamita nueva ya recibe su bienvenida a pantalla completa: sin toast encima
       if (rol !== 'mamita') toast(`¡Bienvenida a nuestra mesa, ${primerNombre(f.full_name)}!`)
       nav(rol === 'mamita' ? '/mamita/bienvenida' : home(rol), { replace: true })
-    } catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
+    } catch (e) {
+      const m = mensajeError(e)
+      toast(rol === 'mamita' && /ya existe una cuenta/i.test(m) ? 'Ese celular ya tiene una cuenta. Ingresa con tu celular y tu contraseña.' : m, 'error')
+    } finally { setBusy(false) }
   }
 
   if (confirm) return (
@@ -269,14 +371,16 @@ export function Register() {
         <Field label="Nombres y apellidos" error={E('full_name')}>
           <input className="field-input" autoComplete="name" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} aria-invalid={!!E('full_name')} />
         </Field>
-        <Field label="Correo electrónico" error={E('email')}>
-          <input className="field-input" type="email" inputMode="email" autoComplete="email" value={f.email} onChange={(e) => set('email', e.target.value)} aria-invalid={!!E('email')} />
-        </Field>
+        {rol !== 'mamita' && (
+          <Field label="Correo electrónico" error={E('email')}>
+            <input className="field-input" type="email" inputMode="email" autoComplete="email" value={f.email} onChange={(e) => set('email', e.target.value)} aria-invalid={!!E('email')} />
+          </Field>
+        )}
         <Field label="Contraseña" error={E('password')} hint="Mínimo 6 caracteres">
           <input className="field-input" type="password" autoComplete="new-password" value={f.password} onChange={(e) => set('password', e.target.value)} aria-invalid={!!E('password')} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Celular" error={E('phone')}>
+          <Field label={rol === 'mamita' ? 'Celular (con él ingresas)' : 'Celular'} error={E('phone')}>
             <input className="field-input" inputMode="tel" autoComplete="tel" placeholder="9XX XXX XXX" value={f.phone} onChange={(e) => set('phone', e.target.value)} aria-invalid={!!E('phone')} />
           </Field>
           <Field label="Distrito o zona">

@@ -60,9 +60,9 @@ if (!g.includes('// MAMAYS-FIRMA')) {
             keyPassword "mamays-pruebas"
         }
     }`)
-  // Versión automática: cada compilación de GitHub sube el número (APK #5 → versión 2.6.5)
+  // Versión automática: cada compilación de GitHub sube el número (APK #5 → versión 2.9.5)
   g = g.replace(/versionCode\s+\d+/, 'versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")')
-  g = g.replace(/versionName\s+"[^"]*"/, 'versionName "2.6." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")')
+  g = g.replace(/versionName\s+"[^"]*"/, 'versionName "3.3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")')
   fs.writeFileSync(gradle, g)
 }
 
@@ -75,6 +75,16 @@ if (!st.includes('windowSplashScreenBackground')) {
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>`)
   fs.writeFileSync(styles, st)
 }
+
+// 3a-bis) Ícono de las notificaciones (Android lo pinta en blanco): una ollita con vapor
+const drawable = path.join(resDst, 'drawable')
+fs.mkdirSync(drawable, { recursive: true })
+fs.writeFileSync(path.join(drawable, 'ic_stat_mamays.xml'), `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M3,10h18l-1,6c-0.6,3.2 -3.8,5 -8,5s-7.4,-1.8 -8,-5z M2,8.5h20v1.2h-20z M0.6,11.4c0,-0.9 0.7,-1.4 1.6,-1.3l0.5,3c-1.2,0 -2.1,-0.7 -2.1,-1.7z M23.4,11.4c0,-0.9 -0.7,-1.4 -1.6,-1.3l-0.5,3c1.2,0 2.1,-0.7 2.1,-1.7z"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:pathData="M8,6.5c-0.8,-1 0.8,-1.6 0,-3.5 M12,6.5c-0.8,-1 0.8,-1.8 0,-4 M16,6.5c-0.8,-1 0.8,-1.6 0,-3.5"/>
+</vector>
+`)
 
 // 3b) Permiso de ubicación (para calcular la ruta y el tiempo de llegada)
 const manifest = path.join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml')

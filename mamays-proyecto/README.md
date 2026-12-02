@@ -1,4 +1,4 @@
-# MAMAYS 2.6 · comida casera hecha con amor
+# MAMAYS 2.9 · comida casera hecha con amor
 
 App móvil que conecta **comensales de Puno** con **mamitas** que cocinan en casa.
 Hecha con React + Vite + Tailwind, **Supabase** como backend y **Capacitor** para generar el APK de Android.
@@ -11,6 +11,10 @@ Hecha con React + Vite + Tailwind, **Supabase** como backend y **Capacitor** par
 ---
 
 ## Paso 0 · Conectar Supabase (para que todo se guarde y se comparta entre celulares)
+
+> ✅ **Ya está hecho (30/11/2026):** proyecto **mamays** (`gposkpugmxckposljevd`, São Paulo) con todo `schema.sql` cargado, y `public/config.js` ya tiene la URL y la *anon key*. Solo falta, en el panel de Supabase, **Authentication → Sign In / Providers → Email → desactivar “Confirm email”** (sin eso, el correo de confirmación gratuito de Supabase casi nunca llega). Los pasos de abajo quedan como referencia por si algún día creas otro proyecto.
+>
+> `npm run build:nube` arma la app conectada a Supabase en un solo archivo HTML (`dist-nube/index.html`) para abrirla en la PC.
 
 Con Supabase, **todo** queda guardado en la nube y lo ven todos los celulares al instante: los platos que publica una mamita, los pedidos, los comentarios y respuestas, las calificaciones, las monedas y los canjes.
 
@@ -119,12 +123,135 @@ Para cambiar Supabase sin recompilar, edita `config.js` dentro de la carpeta pub
 
 ---
 
+## Novedades 3.3 · el admin ayuda a entrar
+
+- **Panel del administrador → «Ayudar a entrar (olvidó su contraseña)»:** escribe el celular de la mamá (o el correo del comensal) y una contraseña nueva; la cuenta queda lista y confirmada. No depende del correo.
+- **Ojo con el plan gratis de Supabase:** solo envía unos **2 correos por hora** (confirmaciones y recuperaciones). Por eso hay que **apagar «Confirm email»** y usar la ayuda del admin para las contraseñas olvidadas. Para enviar más correos: Authentication → Emails → SMTP Settings con un Gmail y su «contraseña de aplicación».
+- **WhatsApp de MAMAYS:** es el número que el admin escribe en «Contacto para las mamás». La app no envía mensajes ni códigos por WhatsApp: la mamá escribe a ese número y una persona del equipo le pone una contraseña nueva desde el panel.
+
+## Recuperar contraseña (v3.2.1)
+
+La app ahora usa un **código de 6 números** que llega al correo: la persona lo escribe en «¿Olvidaste tu contraseña?» junto con su nueva contraseña. Funciona en el APK, en la web y en el archivo HTML.
+
+**Una sola vez, en Supabase:** Authentication → Emails → Templates → **Reset password** → reemplaza el contenido por:
+
+```html
+<h2>MAMAYS · Recupera tu contraseña</h2>
+<p>Tu código es:</p>
+<p style="font-size:30px;font-weight:bold;letter-spacing:6px">{{ .Token }}</p>
+<p>Escríbelo en la app, en «¿Olvidaste tu contraseña?». Vence en 1 hora.</p>
+<p>Si no pediste cambiar tu contraseña, ignora este correo.</p>
+```
+
+El enlace del correo (en vez del código) solo funciona si en Supabase → Authentication → URL Configuration la **Site URL** es tu web publicada (ej. `https://mamays-puno.netlify.app`) y la misma dirección está en `public/config.js → webUrl`.
+
+## Novedades 3.2 · la mamá se registra con su celular
+
+- **Mamás:** se registran e ingresan con **celular + contraseña** (sin correo). Por dentro, Supabase usa un correo interno `mamays2005+cel<celular>@gmail.com` (se cambia en `public/config.js → correoMamas`); esas cuentas quedan confirmadas al instante.
+- **Comensales y administrador:** siguen con **correo + contraseña**.
+- **Administrador:** nadie puede registrarse como admin desde la app. Se crea una cuenta normal (de comensal) con el correo del admin y luego, en Supabase → SQL Editor: `update public.profiles set role = 'admin' where email = 'correo@del-admin';`
+- **¿Olvidó su contraseña una mamá?** Al escribir su celular en «¿Olvidaste tu contraseña?», la app le indica escribir al WhatsApp del equipo. El equipo le pone una nueva en SQL Editor: `update auth.users set encrypted_password = crypt('NuevaClave123', gen_salt('bf')) where email = 'mamays2005+cel951234567@gmail.com';`
+
+## Novedades 3.1 · logo oficial y olla de barro hirviendo
+
+- **Logo oficial actualizado** (plato con cubiertos + "Mamays" + "El toque de casa fuera de casa"), vectorizado desde la imagen del logo: se ve nítido en la cabecera, la portada, el ícono del APK, el splash de Android y el ícono de la app web.
+- **Nueva olla de la portada:** olla de barro con su tapa al costado y un guiso de pollo, papa, zanahoria, arvejas y culantro que **hierve** (burbujas que revientan, vapor que sube y el guiso que se mueve), servida sobre un aguayo con arroz, salsa criolla y limón.
+
+> ⚠️ **Para que lo que haces en un celular se vea en otro celular o en la PC**, la app debe estar conectada a Supabase (Paso 0). Con `config.js` vacío la app está en **modo demo** y cada equipo guarda sus datos por separado (lo avisa la franja *“MODO DEMO · los datos se guardan solo en este dispositivo”*).
+
+## Novedades 3.0 · bienvenida de la mamá, Plin y comisión fija
+
+| Qué | Cómo funciona |
+|---|---|
+| **Bienvenida (solo mamás)** | Al terminar de registrarse, la mamá ve el **video de bienvenida** (se reproduce solo; si el celular bloquea el autoplay, empieza al tocar ▶). El botón **«Continuar»** aparece cuando el video termina (si YouTube no carga, queda siempre visible con un enlace al video). |
+| **Guía en 9 tarjetas** | Carrusel deslizable (como TikTok/Instagram), una idea por tarjeta, letra grande, gráficos animados y puntitos de avance. **«Empezar»** guarda `bienvenida_vista = verdadero` y la lleva al inicio. |
+| **Siguientes sesiones** | Si `bienvenida_vista` es verdadero ya no aparece, en ningún celular ni computadora (el dato vive en su cuenta de Supabase). |
+| **Volver a verla** | Opción fija **«Bienvenida y tu guía»** en su perfil (junto a su foto) y en el inicio: abre el video y luego las tarjetas. Los comensales nunca la ven. |
+| **Contacto editable** | WhatsApp, horario de atención y nombre de contacto los llena el administrador en su panel. Mientras un dato esté vacío, esa línea no se muestra. |
+| **Comisión fija** | MAMAYS cobra **S/ 3 por plato** (el comensal paga S/ 15 y la mamá recibe S/ 12). El administrador puede cambiar el monto; cada pedido conserva la comisión de su fecha. |
+| **Plin** | Nueva forma de pago «Plin a la mamita»: el comensal plinea al número de la mamá, sube la captura y ella verifica antes de aceptar. La mamá registra su Plin en su perfil. |
+
+**Campos nuevos en la base de datos**
+
+| Tabla | Campo | Tipo | Para qué |
+|---|---|---|---|
+| `profiles` | `bienvenida_vista` | `boolean` (por defecto `false`) | La mamá ya vio la bienvenida |
+| `profiles` | `plin_name` | `text` | Titular de Plin |
+| `profiles` | `plin_phone` | `text` | Número de Plin |
+| `app_config` | `comision_plato` | `numeric(6,2)` (por defecto `3`) | Comisión fija por plato |
+| `app_config` | `contacto_whatsapp` | `text` | WhatsApp de MAMAYS |
+| `app_config` | `contacto_horario` | `text` | Días y horas de atención |
+| `app_config` | `contacto_nombre` | `text` | Persona del equipo |
+| `orders` | `payment_method` | admite `plin_manual` | Pago con Plin y constancia |
+
+Se cargan solos al volver a ejecutar `supabase/schema.sql` en el SQL Editor (no borra datos).
+
+## Novedades 2.9 · seguimiento del delivery y avisos en pantalla
+
+| Pedido | Cómo quedó |
+|---|---|
+| **Delivery con repartidor** | Al elegir *Delivery* aparece una escena animada del **repartidor en moto** (ruedas que giran, pista y nubes en movimiento) con **a qué distancia** viaja el almuerzo y cuánto tarda en moto. |
+| **¿Dónde está mi pedido?** | En el seguimiento hay un **mapa** con la cocina (ollita), tu casa y una **moto que avanza por la ruta** desde que el pedido sale; muestra **cuántos km le faltan**, en cuántos minutos llega y el % del camino. La posición es estimada con la ruta y la hora de salida. |
+| **Seguimiento con íconos animados** | Cada etapa tiene su dibujo a todo color y en movimiento: comanda con lápiz (enviado), sello verde con chispitas (aceptado), **ollita cocinándose** con fuego y burbujas (en preparación), plato con campana que se levanta (listo), moto con ruedas girando (en camino), casita con pin que rebota (llegó) y bolsa con corazón y confeti (entregado). Las etapas que faltan se ven apagadas y la actual late. |
+| **El delivery pasa por “listo”** | Ahora es: aceptado → en preparación → **listo** → salió → **llegó** → entregado. |
+| **Avisos en la pantalla del celular** | Cuando el pedido está **en preparación**, **listo**, **sale**, **llega** y se **entrega**, al comensal le aparece el aviso en la pantalla: en el APK como **notificación del sistema** y dentro de la app bajando desde arriba con su ícono animado (tocarlo abre el pedido). |
+| **Aviso de salida al instante** | Al marcar el pedido como **salido** en el perfil de la mamita, el comensal recibe **inmediatamente** el aviso de salida (medido: ~0,3 s), sin recargar. Con Supabase usa **Realtime** (`schema.sql` agrega `notifications` y `orders` a la publicación `supabase_realtime`); en la demo, cada pestaña tiene su propia sesión y se avisan entre sí al momento. |
+| **Registro en «Mis pedidos»** | Al abrir un pedido (en curso o finalizado) aparece **“Registro de salida y llegada”**, con la hora y el mensaje de cada aviso tal como lo recibió el comensal. Los avisos quedan guardados aunque cierre y vuelva a abrir su sesión, y cada uno baja en la pantalla una sola vez. |
+| **Aviso de llegada** | La mamita (o su repartidor) toca **“📍 Ya llegué a la dirección”** y el comensal recibe *“📍 ¡Tu pedido llegó!”* con su dirección. **Solo se puede después de la salida** y una sola vez (lo valida la base de datos: `avisar_llegada`). |
+| **Historial de avisos ilustrado** | Agrupado por día (*Hoy*, *Ayer*…), cada aviso con su dibujo de color, la hora, el código del pedido, una **barrita del camino del pedido** que marca en qué etapa iba y “Ver mi pedido”. Cada aviso guarda su tipo en la base de datos (`notifications.kind`). |
+
+> Las notificaciones del sistema llegan mientras la app está abierta o en segundo plano. Para que lleguen con la app **cerrada del todo** hace falta un servicio de *push* (Firebase Cloud Messaging); se puede agregar más adelante.
+
+## Novedades 2.8 · más sabor y más color
+
+| Pedido | Cómo quedó |
+|---|---|
+| **Fotos reales de los platos** | Las 10 fotos de ejemplo son **fotos reales** (Wikimedia Commons, licencias libres) y ahora van **dentro de la app**: al compilar, `scripts/descargar-fotos.mjs` las baja a `public/fotos/` (GitHub Actions tiene internet), así se ven aunque el celular no tenga datos. Si la foto no está, se carga de internet y, como último recurso, se muestra una ilustración. En la versión con Supabase, cada mamita sube la foto real de su plato. |
+| **Platos en tenedores** | Los **platos** se califican en **tenedores** y las **mamitas** en **ollitas** (los comensales también reciben tenedores de las mamitas). El color sigue el nivel: rojo bajo, ámbar medio, verde alto. |
+| **Diseño más creativo** | Letra redondeada y divertida (Baloo 2) y títulos “a mano” (Caveat); **franja de aguayo puneño**; cada plato **servido en su plato** sobre mantel a cuadros con tenedor y cuchillo; portada del menú con los platos del día y **stickers** (ají, choclo, papa, cubiertos, cuchara de palo, gorro de chef, hierbabuena); categorías con dibujos; navegación con íconos de cocina; bienvenida con platos reales flotando. |
+| **No se puede pagar después de las 10:00** | A las 10:00 (hora de Perú) las reservas que no se pagaron **se liberan solas** y la pantalla de pago muestra *“Ya no se puede pagar… no se hizo ningún cobro”*: no aparece ni el Yape con código, ni la constancia, ni la tarjeta. Solo termina un pago que **ya estaba en curso** antes de las 10:00 (la verificación del banco). En **modo demo** la hora viene de internet (Google / servidor de hora) y, sin internet, la app recuerda la hora más avanzada que vio: **atrasar el reloj del celular no sirve**. Con Supabase decide el servidor. |
+| **Aviso del cierre en la pantalla del celular** | En el **APK** llegan **notificaciones del sistema** (barra de notificaciones y pantalla bloqueada): *“⏰ ¡Quedan 30 minutos para pedir!”* a las 9:30, *“🔒 Pedidos cerrados por hoy”* a las 10:00 y, si el comensal abre la app después, al instante. Se programan con la hora del **servidor** y se ajustan solas si el administrador cambia el modo o la hora. Dentro de la app, el aviso baja desde arriba como notificación del celular, y el aviso grande trae la olla con el letrero **CERRADO**, el reloj y fotos del menú. La primera vez, Android pide permiso para mostrar notificaciones: hay que tocar **Permitir**. |
+
+## Novedades 2.7 · más cocina
+
+| Pedido | Cómo quedó |
+|---|---|
+| **Olla criolla en la portada** | Después del logo aparece una **olla de barro hirviendo** en su fogón (vapor, fuego, burbujas y cuchara de palo moviéndose) y luego “Soy comensal / Soy mamita”. |
+| **Diseño de cocina** | Fondo con dibujitos de cocina, **pizarra del “Menú del día”** (como en las picanterías), cargador con la olla hirviendo y estados vacíos con vapor. |
+| **Ollitas y tenedores** | Mamitas y platos se califican en **ollitas**; las mamitas califican a los comensales en **tenedores**. El color cambia según el nivel: **bajo (rojo, menos de 2,5)**, **medio (ámbar)** y **alto (verde, 4 o más)**. |
+| **Corazón de favoritos** | Al tocarlo **late y suelta chispitas**. |
+| **Mapa** | Cada mamita es una **ollita humeante** (el borde toma el color de sus ollitas). Pestañas **Platos** y **Favoritos**: la comida aparece como **platitos con la foto del plato** y su precio. *Esto es en el mapa de la app; Google Maps (la app externa) no permite cambiar sus marcadores.* |
+| **Foto referencial** | Debajo de cada foto: “📷 Foto referencial · nombre del plato”. |
+| **Yape con constancia** | Además del código de aprobación, la pestaña **“Subir constancia”**: yapeas a la mamita, subes la captura y ella valida el pago (con varias mamitas, una constancia por cada una). |
+| **Cierre de pedidos a las 10:00 (hora de Perú)** | Vuelve el cierre, **con la hora del servidor (America/Lima, UTC−5)**: cambiar la hora del celular no sirve. Antes de las 10:00 se ve cuánto falta; a las 10:00:00 el botón de pago se desactiva solo y aparece el aviso; al entrar después de las 10:00 sale **“Pedidos cerrados. Vuelve mañana antes de las 10:00 a. m.”** (antes de esa hora no aparece). Se puede seguir mirando el menú, pero sin botones para agregar. Un pago que empezó a las 09:59:58 y lo confirma la pasarela a las 10:00:02 **se completa** sin perder el pedido. |
+| **Habilitar / deshabilitar el cierre** | Panel del administrador → **Horario de pedidos**: *Automático* (se cierra solo a la hora elegida), *Siempre abierto* o *Cerrar ahora*, y cambiar la hora. Se guarda en la tabla `app_config`. |
+| **Comer en casa de la mamita** | Cada mamita escribe sus **“Normas de mi casa”** en su perfil (no ensuciar, no tocar, lavarse las manos…; hasta 12, con sugerencias) y las cambia cuando quiera. El comensal que elige “Comer en el hogar” las ve en el carrito y en los términos que acepta; quedan guardadas en el pedido. |
+| **Perfil del comensal** | Pestañas *Sobre mí · Historial · Mis datos*. **Historial de pedidos** completo con filtros, resumen y **“Volver a pedir”**; secciones **Mamitas mejor calificadas** y **Platitos mejor calificados**; y su reputación en tenedores. |
+| **Mamita: “Mi desempeño”** | Calificación total en ollitas con su nivel, reparto de 5 a 1 ollitas, cuántas calificaciones, % con 4 o 5, pedidos entregados, comensales y sus platos con más ollitas. En sus pedidos ve los tenedores de cada comensal y lo califica al entregar. |
+| **Base de datos de interacciones** | Tabla `interactions`: se guarda **todo** lo que pasa (pedidos y cada cambio de estado, calificaciones, comentarios, favoritos, platos publicados o pausados, canjes —con disparadores en la base— y, desde la app, ver plato, buscar, agregar al carrito, ver mapa, ruta, 3D y abrir la app). El administrador ve el resumen por tipo. Diagrama: `docs/diagrama-er.png`. |
+
+### Cómo crear la base de datos y manejar el cierre (Supabase)
+
+Yo no puedo crear tu proyecto de Supabase (necesita tu cuenta). Pero **`supabase/schema.sql` crea todo**: tablas, seguridad (RLS), funciones, disparadores y la configuración del cierre. Haz el **Paso 0** y pega el archivo completo en *SQL Editor → Run* (si ya tenías una versión anterior, también: actualiza sin borrar datos).
+
+Además del panel del administrador, puedes cambiar el cierre desde el SQL Editor:
+
+```sql
+update public.app_config set cierre_modo = 'cerrado';                         -- cerrar ahora
+update public.app_config set cierre_modo = 'abierto';                         -- sin restricción
+update public.app_config set cierre_modo = 'automatico', hora_cierre = '10:00'; -- automático a las 10:00 (hora de Perú)
+select public.estado_pedidos();                                               -- ver la hora oficial y si está abierto
+select tipo, count(*) from public.interactions group by tipo order by 2 desc; -- interacciones guardadas
+```
+
+> En **modo demo** no hay servidor: la hora sale del celular (convertida a hora de Perú). La protección contra cambiar la hora del teléfono funciona con Supabase, donde decide el servidor (`place_order`, `submit_voucher` y la función `pagar`).
+
 ## Novedades 2.6
 
 | Pedido | Cómo quedó |
 |---|---|
 | **Colores del logo** | Toda la app usa el **coral de Mamays** (#FE504F en fondos y portada; #D33434 en botones y textos, con contraste AA sobre blanco). El encabezado muestra el logo, y el ícono de Android y de la app web es el plato del logo sobre coral. |
-| **Sin horario de cierre** | Se quitó la restricción de las 10:00 a. m. (en la app, el servidor y el pago): se puede pedir a cualquier hora. El aviso de salida “llegará entre 12:30 y 1:30 p. m.” se mantiene. |
+| **Sin horario de cierre** *(en 2.7 volvió, configurable)* | Se quitó la restricción de las 10:00 a. m. (en la app, el servidor y el pago): se puede pedir a cualquier hora. El aviso de salida “llegará entre 12:30 y 1:30 p. m.” se mantiene. |
 | **Perfil del comensal: “Sobre mí”** | Descripción automática a partir de sus pedidos: plato favorito, tipo de comida que más pide, horario, cómo recibe, cómo paga, mamita favorita y alergias. Además: pedidos recibidos, total gastado, gasto promedio, calificación promedio, top 3 de platos, gustos por categoría, alergias (y cuántos platos de hoy las tienen) e historial de compras. |
 | **Administrador** | Panel de ventas: **cuánto recibe MAMAYS** (comisión configurable, **mínimo 2 %**, guardada en cada pedido), ventas por día con los **3 días más altos y más bajos**, por día de la semana, por **hora** y franja, **tipos de platos** y top platos, **comensales que más piden** y **tipos de comensales** (por frecuencia, horario, gusto, modalidad, alergias y zona), ventas y comisión por **mamita**, medios de pago y modalidades, hallazgos en palabras simples y descarga en **CSV** (Excel). Periodos de 7, 30, 90 días o 1 año. |
 | **Mamitas** | En “Mis ventas” ven la comisión de MAMAYS y **cuánto reciben**. |
@@ -238,8 +365,8 @@ resources/signing/          ← llave de PRUEBAS para firmar el APK (fija)
 
 ## Verificación realizada
 
-- `schema.sql` probado en **PostgreSQL real (PGlite)** con un entorno tipo Supabase: **130 pruebas OK**, entre ellas RLS, validaciones, reserva y vencimiento, pagos en línea (solo el servidor puede confirmarlos, sin dobles cobros) y protección contra sobreventa, reseñas solo con compra verificada, extras con precio del servidor y términos obligatorios para comer en el hogar, la ubicación exacta de la cocina solo se revela al aceptar, que se puede pedir a cualquier hora, que nadie puede hacerse administrador ni ver el panel sin serlo, la comisión mínima de 2 % (y que los pedidos antiguos conservan la suya), el aviso de salida único, los pedidos de varias mamitas (todo o nada, un solo pago) y las monedas (nadie puede regalarse monedas ni usar cupones ajenos).
+- `schema.sql` probado en **PostgreSQL real (PGlite)** con un entorno tipo Supabase: **176 pruebas OK**, entre ellas RLS, validaciones, reserva y vencimiento, pagos en línea (solo el servidor puede confirmarlos, sin dobles cobros) y protección contra sobreventa, reseñas solo con compra verificada, extras con precio del servidor y términos obligatorios para comer en el hogar, la ubicación exacta de la cocina solo se revela al aceptar, el cierre de las 10:00 con la hora del servidor (09:59:59 pasa, 10:00:00 se bloquea, un pago iniciado 09:59:58 y confirmado 10:00:02 se completa, y cambiar la hora del celular no sirve), los modos automático/abierto/cerrado que solo cambia el administrador, las normas de la casa, los tenedores, la constancia de Yape, la tabla de interacciones, que nadie puede hacerse administrador ni ver el panel sin serlo, la comisión fija de S/ 3 por plato (y que los pedidos antiguos conservan la suya), el contacto del equipo, la bienvenida de la mamá, el pago con Plin, el aviso de salida único, los pedidos de varias mamitas (todo o nada, un solo pago) y las monedas (nadie puede regalarse monedas ni usar cupones ajenos).
 - La función `pagar` pasa la verificación de tipos de **Deno** (el entorno de Supabase Edge Functions).
-- Recorridos completos en **Chromium móvil** (390×844): **37 + 23 + 37 + 18 + 28 + 31 pasos OK**, sin errores de consola (registro, alertas de alergia, extras, visor 3D, Google Maps, comentarios, comer en el hogar con términos, Yape con código, tarjeta con 3-D Secure por SMS, calificaciones con respuesta, bienvenida y guía de la mamá nueva, “Cerca de mí”, ruta y tiempo a pie y en auto, delivery con ubicación y ruta exacta al aceptar, portada, cierre 9:59/10:01, varios platos de 3 mamitas con un solo pago, monedas, canje y cupón, aviso “ya salió” en Mis pedidos, migración de datos, colores del logo, perfil “Sobre mí” y panel del administrador con comisión). Además, ninguna pantalla se desborda a lo ancho en celulares de 360 px.
+- Recorridos completos en **Chromium móvil** (390×844): **37 + 23 + 35 + 18 + 29 + 31 + 53 + 19 + 40 pasos OK**, sin errores de consola (registro, alertas de alergia, extras, visor 3D, Google Maps, comentarios, comer en el hogar con términos, Yape con código, tarjeta con 3-D Secure por SMS, calificaciones con respuesta, bienvenida y guía de la mamá nueva, “Cerca de mí”, ruta y tiempo a pie y en auto, delivery con ubicación y ruta exacta al aceptar, portada, cierre 9:59/10:01, varios platos de 3 mamitas con un solo pago, monedas, canje y cupón, aviso “ya salió” en Mis pedidos, migración de datos, colores del logo, perfil “Sobre mí” y panel del administrador con comisión; y en 2.7: olla de la portada, ollitas con color por nivel, corazón animado, mapa con ollitas y platitos, foto referencial, Yape con constancia, normas de la casa, historial con “Volver a pedir”, mejor calificados, desempeño de la mamita, tenedores, carrito que se bloquea solo a las 10:00 y el administrador habilitando/deshabilitando el cierre). Además, ninguna pantalla se desborda a lo ancho en celulares de 360 px.
 - La conexión real con Mercado Pago no se pudo probar desde aquí (sin acceso a internet externo): pruébala con las credenciales y datos de prueba de la tabla de arriba.
 - El proyecto Android se genera con Capacitor 7 (SDK 35). El APK se compila con la alternativa A o la B.

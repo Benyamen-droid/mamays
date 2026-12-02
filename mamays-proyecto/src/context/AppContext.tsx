@@ -39,7 +39,7 @@ const Toast = createContext<ToastCtx>(null!)
 export const useToast = () => useContext(Toast)
 
 // ---------------- Notificaciones ----------------
-interface NotifCtx { items: AppNotification[]; unread: number; reload: () => Promise<void>; markRead: () => Promise<void> }
+interface NotifCtx { items: AppNotification[]; unread: number; reload: () => Promise<void>; markRead: () => Promise<void>; cargado: boolean }
 const Notif = createContext<NotifCtx>(null!)
 export const useNotifications = () => useContext(Notif)
 
@@ -53,6 +53,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try { setProfile(await api.currentProfile()) } catch { setProfile(null) }
   }, [])
   useEffect(() => { refresh().finally(() => setLoading(false)) }, [refresh])
+  // una interacción “abrir_app” por sesión de la app (base de datos de interacciones)
+  const abierta = useRef(false)
+  useEffect(() => { if (profile && !abierta.current) { abierta.current = true; api.registrarInteraccion('abrir_app', undefined, { rol: profile.role }) } }, [profile])
 
   // carrito persistente
   const [cart, setCart] = useState<{ lines: CartLine[] }>(() => {
@@ -76,10 +79,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const lines = ex ? c.lines.map((l) => (lineKey(l) === k ? { ...l, qty: Math.min(20, l.qty + qty) } : l)) : [...c.lines, nueva]
         return { lines }
       })
+      api.registrarInteraccion('agregar_carrito', dishId, { cantidad: qty, extras: extras.length })
       return 'ok'
     },
     qtyOf(dishId) { return cart.lines.filter((l) => l.dish_id === dishId).reduce((a, l) => a + l.qty, 0) },
     removeOne(dishId) {
+      api.registrarInteraccion('quitar_carrito', dishId)
       setCart((c) => {
         const idx = c.lines.map((l) => l.dish_id).lastIndexOf(dishId)
         if (idx < 0) return c
@@ -104,22 +109,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // notificaciones con sondeo cada 15 s mientras haya sesión
   const [notifs, setNotifs] = useState<AppNotification[]>([])
   const timer = useRef<number | undefined>(undefined)
+  const [cargado, setCargado] = useState(false)
   const reload = useCallback(async () => {
-    if (!profile) { setNotifs([]); return }
-    try { setNotifs(await api.listNotifications()) } catch { /* sin conexión: se reintenta luego */ }
+    if (!profile) { setNotifs([]); setCargado(false); return }
+    try { setNotifs(await api.listNotifications()); setCargado(true) } catch { /* sin conexión: se reintenta luego */ }
   }, [profile])
+  // tiempo real: apenas llega un aviso (por ejemplo, “tu pedido ya salió”), se muestra sin esperar
+  useEffect(() => (profile ? api.suscribirCambios(() => { void reload() }) : undefined), [profile, reload])
   useEffect(() => {
     reload()
     window.clearInterval(timer.current)
-    if (profile) timer.current = window.setInterval(reload, 15000)
+    if (profile) timer.current = window.setInterval(reload, 8000)
     return () => window.clearInterval(timer.current)
   }, [profile, reload])
   const notifValue = useMemo<NotifCtx>(() => ({
-    items: notifs,
+    items: notifs, cargado,
     unread: notifs.filter((n) => !n.read).length,
     reload,
     async markRead() { await api.markNotificationsRead(); setNotifs((n) => n.map((x) => ({ ...x, read: true }))) },
-  }), [notifs, reload])
+  }), [notifs, reload, cargado])
 
   const authValue = useMemo<AuthCtx>(() => ({
     profile, loading, setProfile, refresh,

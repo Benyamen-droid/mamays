@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Banknote, Check, CircleCheck, Copy, CreditCard, DoorOpen, LocateFixed, Plus, ShieldCheck, ShoppingBag, Store, Trash2, Truck, TriangleAlert, Users, Wallet } from 'lucide-react'
+import { Banknote, Check, CircleCheck, Copy, CreditCard, DoorOpen, KeyRound, LocateFixed, Lock, Plus, ReceiptText, ScrollText, ShieldCheck, ShoppingBag, Smartphone, Store, Trash2, Truck, TriangleAlert, Upload, Users, Wallet } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { lineKey, useAuth, useCart, useToast } from '../../context/AppContext'
 import type { CartLine, DishView, MamitaPublic, Order, OrderMode, PaymentMethod, PayResult, Redemption } from '../../lib/types'
@@ -8,8 +8,10 @@ import { celularValido, soles } from '../../lib/format'
 import { OrderItems, OrderTotals, ReservaCountdown } from '../../components/orders'
 import { BackButton, Button, Card, DishPhoto, EmptyState, Eyebrow, Field, ImagePicker, Loading, PageTitle, Screen, Segmented, Sheet, Stepper } from '../../components/ui'
 import { CardPayForm, ThreeDSModal, YapeMark, YapePayForm } from '../../components/payments'
-import { PAYMENT_LABEL, TERMINOS_HOGAR, TERMINOS_VERSION } from '../../lib/constants'
+import { PAYMENT_LABEL, TERMINOS_HOGAR, TERMINOS_VERSION, ZONA_COORDS } from '../../lib/constants'
 import { estimateRoute, fmtKm, getMyLocation, type LatLng } from '../../lib/route'
+import { CierreBanner, mensajeCerrado, useCierre } from '../../context/Cierre'
+import { RepartidorMoto } from '../../components/Etapas'
 
 /* ===================== CARRITO ===================== */
 type Row = { line: CartLine; d: DishView }
@@ -40,6 +42,7 @@ export function CartPage() {
   const [loaded, setLoaded] = useState(false)
   const [cupones, setCupones] = useState<Redemption[]>([])
   const [cupon, setCupon] = useState('')
+  const cierre = useCierre()
 
   useEffect(() => { api.listRedemptions().then((r) => setCupones(r.filter((c) => c.status === 'activo' && c.kind !== 'obsequio'))).catch(() => {}) }, [])
   useEffect(() => {
@@ -76,7 +79,7 @@ export function CartPage() {
     const ok = { delivery: allowDelivery, recojo: allowRecojo, en_casa: allowCasa }
     if (!ok[mode]) setMode(allowDelivery ? 'delivery' : allowRecojo ? 'recojo' : 'en_casa')
   }, [allowDelivery, allowRecojo, allowCasa, mode])
-  useEffect(() => { if (varias && pay === 'yape_manual') setPay('efectivo') }, [varias, pay])
+  useEffect(() => { if (varias && (pay === 'yape_manual' || pay === 'plin_manual')) setPay('efectivo') }, [varias, pay])
 
   const extrasDe = (d: DishView, ids: string[] = []) => d.extras.filter((x) => ids.includes(x.id))
   const unitPrice = (d: DishView, ids?: string[]) => d.price + extrasDe(d, ids).reduce((a, x) => a + x.price, 0)
@@ -100,6 +103,7 @@ export function CartPage() {
 
   async function submit() {
     if (!grupos.length) return
+    if (!cierre.abierto) return toast(mensajeCerrado(cierre.horaCierre), 'error')
     if (mode === 'delivery' && address.trim().length < 5) return toast('Escribe la dirección de entrega', 'error')
     if (forOther && (receiver.name.trim().length < 3 || !celularValido(receiver.phone))) return toast('Completa nombre y celular de quien recibe', 'error')
     if (!allowDelivery && !allowRecojo && !allowCasa) return toast('Estos platos no comparten modalidad de entrega. Quita alguno o pídelos por separado.', 'error')
@@ -118,8 +122,9 @@ export function CartPage() {
       })
       if (pay !== 'efectivo') nav(`/comensal/pago/${ids[0]}`)
       else { cart.clear(); nav(`/comensal/confirmado/${ids[0]}`, { replace: true }) }
-    } catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
+    } catch (e) { toast(mensajeError(e), 'error'); cierre.refrescar() } finally { setBusy(false) }
   }
+  const normas = mode === 'en_casa' && grupos[0] ? mamitas[grupos[0].mamita_id]?.house_rules ?? [] : []
 
   if (cart.lines.length === 0) return (
     <Screen><BackButton />
@@ -134,6 +139,7 @@ export function CartPage() {
       <PageTitle eyebrow="Tu carrito" title="¡Ya casi tienes tu almuerzo!"
         text={varias ? <>Platos de <b>{grupos.length} mamitas</b>: se crea un pedido para cada cocina y pagas todo junto.</>
           : grupos[0] ? <>Cocina de <b>{nombreMamita(grupos[0].mamita_id)}</b> · {mamitas[grupos[0].mamita_id]?.zone}</> : undefined} />
+      <CierreBanner className="mb-4" siempre />
 
       <div className="space-y-4">
         {grupos.map((g) => (
@@ -185,6 +191,17 @@ export function CartPage() {
       )}
       {varias && mode === 'delivery' && <p className="mt-2 text-[12px] text-gris">Cada mamita envía su delivery por separado; el horario de llegada es el mismo.</p>}
       {varias && mode === 'recojo' && <p className="mt-2 text-[12px] text-gris">Recogerás en cada cocina. Las direcciones te llegan cuando cada mamita acepte.</p>}
+      {mode === 'delivery' && (() => {
+        const g0 = grupos[0] && mamitas[grupos[0].mamita_id]
+        const zc = profile?.zone ? ZONA_COORDS[profile.zone] : undefined
+        const dest = deliveryLoc ?? (zc ? { lat: zc[0], lng: zc[1] } : null)
+        const r = g0 && g0.lat != null && g0.lng != null && dest ? estimateRoute({ lat: g0.lat, lng: g0.lng }, dest, 'car') : null
+        return (
+          <RepartidorMoto className="mt-3" abajo mensaje={<span data-testid="distancia-delivery">🛵 {varias ? <>Cada mamita envía su moto.</> : <>Tu almuerzo viajará{r ? <> <b>~{fmtKm(r.km)}</b> desde la cocina de <b>{nombreMamita(grupos[0].mamita_id).split(' ')[0]}</b> · <b>~{r.min} min</b> en moto</> : ' hasta tu puerta'}.</>}
+            {!deliveryLoc && r ? <span className="block text-[11px] font-normal text-gris">Aprox. según tu zona. Comparte tu ubicación para más precisión.</span> : null}
+            <span className="block text-[11px] font-normal text-gris">Podrás seguirlo en el mapa cuando salga.</span></span>} />
+        )
+      })()}
       {mode === 'delivery' && (
         <div className="mt-3">
           <Field label="Dirección de entrega"><input className="field-input" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Av., jirón, número, referencia" /></Field>
@@ -210,6 +227,12 @@ export function CartPage() {
       {mode === 'en_casa' && grupos[0] && (
         <div className="mt-3 space-y-3 rounded-[20px] border border-borde bg-white p-4">
           <p className="text-[13px] text-cafe">Comerás en el hogar de <b>{nombreMamita(grupos[0].mamita_id)}</b>, en la zona <b>{mamitas[grupos[0].mamita_id]?.public_zone_label || mamitas[grupos[0].mamita_id]?.zone}</b>. La dirección exacta te llega cuando ella acepte tu pedido.</p>
+          {normas.length > 0 && (
+            <div className="rounded-2xl border border-[#f3d4bf] bg-[#fff8f2] p-3" data-testid="normas-carrito">
+              <div className="flex items-center gap-2 text-sm font-bold text-cafe"><ScrollText size={16} className="text-guinda" /> Normas de la casa de {nombreMamita(grupos[0].mamita_id).split(' ')[0]}</div>
+              <ul className="mt-1.5 space-y-1">{normas.map((r) => <li key={r} className="flex gap-2 text-[13px]"><span aria-hidden>🍽️</span>{r}</li>)}</ul>
+            </div>
+          )}
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold">¿Cuántas personas van?</span>
             <Stepper value={guests} onChange={setGuests} min={1} max={6} label="pers." />
@@ -259,11 +282,13 @@ export function CartPage() {
         {(online
           ? [
               { v: 'yape' as const, title: <YapeMark size="sm" />, text: 'Con tu celular y código de aprobación', icon: <Wallet size={20} /> },
+              ...(varias ? [] : [{ v: 'plin_manual' as const, title: <PlinMark />, text: 'Plineas a su número y adjuntas la constancia', icon: <Smartphone size={20} /> }]),
               { v: 'tarjeta' as const, title: 'Tarjeta de crédito o débito', text: 'Visa, Mastercard · con verificación de tu banco', icon: <CreditCard size={20} /> },
               { v: 'efectivo' as const, title: 'Efectivo', text: varias ? 'Pagas a cada mamita al recibir' : 'Pagas al recibir tu pedido', icon: <Banknote size={20} /> },
             ]
           : [
               ...(varias ? [] : [{ v: 'yape_manual' as const, title: 'Yape a la mamita', text: 'Yapeas a su número y adjuntas la constancia', icon: <Wallet size={20} /> }]),
+              ...(varias ? [] : [{ v: 'plin_manual' as const, title: <PlinMark />, text: 'Plineas a su número y adjuntas la constancia', icon: <Smartphone size={20} /> }]),
               { v: 'efectivo' as const, title: 'Efectivo', text: varias ? 'Pagas a cada mamita al recibir' : 'Pagas al recibir tu pedido', icon: <Banknote size={20} /> },
             ]
         ).map((o) => (
@@ -289,22 +314,30 @@ export function CartPage() {
       </Card>
 
       <div className="mt-5">
-        <Button onClick={submit} loading={busy} disabled={problems.length > 0 || !grupos.length}>
-          {pay === 'efectivo' ? (varias ? `Enviar ${grupos.length} pedidos a las mamitas` : 'Enviar pedido a la mamita') : pay === 'yape_manual' ? 'Continuar para adjuntar constancia' : `Continuar al pago · ${soles(total)}`}
+        <Button onClick={submit} loading={busy} disabled={problems.length > 0 || !grupos.length || !cierre.abierto} data-testid="boton-pedir">
+          {!cierre.abierto ? <><Lock size={17} /> Pedidos cerrados por hoy</> : pay === 'efectivo' ? (varias ? `Enviar ${grupos.length} pedidos a las mamitas` : 'Enviar pedido a la mamita') : pay === 'yape_manual' ? 'Continuar para adjuntar constancia' : `Continuar al pago · ${soles(total)}`}
         </Button>
         {pay !== 'efectivo' && <p className="mt-2 text-center text-xs text-gris">Reservamos tus porciones por 15 minutos mientras pagas{varias ? ' (un solo pago para todo)' : ''}.</p>}
       </div>
-      <TermsSheet open={termsOpen} onClose={() => setTermsOpen(false)} accepted={termsOk} onAccept={() => { setTermsOk(true); setTermsOpen(false) }} />
+      <TermsSheet open={termsOpen} onClose={() => setTermsOpen(false)} accepted={termsOk} onAccept={() => { setTermsOk(true); setTermsOpen(false) }}
+        normas={normas} mamita={grupos[0] ? nombreMamita(grupos[0].mamita_id) : ''} />
     </Screen>
   )
 }
 
 /** Términos de seguridad y convivencia para comer en el hogar de una mamita (aceptación obligatoria) */
-function TermsSheet({ open, onClose, accepted, onAccept }: { open: boolean; onClose: () => void; accepted: boolean; onAccept: () => void }) {
+function TermsSheet({ open, onClose, accepted, onAccept, normas = [], mamita = '' }: { open: boolean; onClose: () => void; accepted: boolean; onAccept: () => void; normas?: string[]; mamita?: string }) {
   const [check, setCheck] = useState(accepted)
   useEffect(() => { if (open) setCheck(accepted) }, [open, accepted])
   return (
     <Sheet open={open} onClose={onClose} title="Comer en el hogar">
+      {normas.length > 0 && (
+        <div className="mb-4 rounded-2xl border-2 border-dashed border-[#e7b98f] bg-[#fff8f2] p-3.5" data-testid="normas-terminos">
+          <div className="flex items-center gap-2 font-serif text-lg font-bold"><ScrollText size={18} className="text-guinda" /> Normas de la casa de {mamita.split(' ')[0]}</div>
+          <p className="text-xs text-gris">Las puso la propia mamita para su hogar:</p>
+          <ul className="mt-2 space-y-1.5">{normas.map((r) => <li key={r} className="flex gap-2 text-sm"><span aria-hidden>🍽️</span><b className="font-semibold">{r}</b></li>)}</ul>
+        </div>
+      )}
       <p className="text-sm text-gris">Vas a ser recibido en una casa de familia. Para que sea seguro y agradable para todos:</p>
       <ol className="mt-3 space-y-2.5">
         {TERMINOS_HOGAR.map((t, i) => (
@@ -316,7 +349,7 @@ function TermsSheet({ open, onClose, accepted, onAccept }: { open: boolean; onCl
       </ol>
       <label className="mt-4 flex items-start gap-3 rounded-2xl bg-crema p-3 text-sm">
         <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[#D33434]" checked={check} onChange={(e) => setCheck(e.target.checked)} />
-        He leído y acepto los términos de seguridad y convivencia para comer en el hogar de la mamita.
+        He leído y acepto los términos de seguridad y convivencia{normas.length ? ' y las normas de la casa' : ''} para comer en el hogar de la mamita.
       </label>
       <div className="mt-4 space-y-2">
         <Button disabled={!check} onClick={onAccept}>Aceptar términos</Button>
@@ -337,6 +370,9 @@ export function PayPage() {
   const [m, setM] = useState<MamitaPublic | null>(null)
   const [challenge, setChallenge] = useState<Extract<PayResult, { status: 'challenge' }> | null>(null)
   const [rejected, setRejected] = useState('')
+  const [yapeVia, setYapeVia] = useState<'codigo' | 'constancia'>('codigo')
+  const [cambiando, setCambiando] = useState(false)
+  const cierre = useCierre()
 
   const load = useCallback(async () => {
     const g = await api.getOrderGroup(id!).catch(() => [])
@@ -373,9 +409,14 @@ export function PayPage() {
     const expired = grupo!.some((x) => x.status === 'expirado')
     return (
       <Screen nav={false}>
+        {expired && !cierre.abierto ? (
+          <EmptyState icon={<Lock />} title="Pedidos cerrados" text={`Ya no se puede pagar: el horario de pedidos cerró a las ${cierre.horaCierre} (hora de Perú). Tu reserva se liberó y no se hizo ningún cobro. Vuelve mañana antes de esa hora.`}
+            action={<Button onClick={() => nav('/comensal')}>Ver el menú</Button>} />
+        ) : (
         <EmptyState icon={expired ? <TriangleAlert /> : <CircleCheck />} title={expired ? 'Se venció la reserva' : 'Este pedido ya fue enviado'}
           text={expired ? 'Pasaron los 15 minutos. Tu carrito sigue guardado: vuelve a intentarlo.' : 'Puedes seguirlo en Mis pedidos.'}
           action={<Button onClick={() => nav(expired ? '/comensal/carrito' : `/comensal/pedidos/${o.id}`)}>{expired ? 'Volver al carrito' : 'Ver mi pedido'}</Button>} />
+        )}
       </Screen>
     )
   }
@@ -384,7 +425,7 @@ export function PayPage() {
     try { for (const x of grupo!) await api.setOrderStatus(x.id, 'cancelado'); toast('Reserva cancelada', 'info'); nav('/comensal/carrito') } catch (e) { toast(mensajeError(e), 'error') }
   }
 
-  const title = o.payment_method === 'tarjeta' ? 'Paga con tarjeta' : o.payment_method === 'yape' ? 'Paga con Yape' : <>Yapea {soles(o.total)}</>
+  const title = o.payment_method === 'tarjeta' ? 'Paga con tarjeta' : o.payment_method === 'yape' ? 'Paga con Yape' : o.payment_method === 'plin_manual' ? <>Plinea {soles(o.total)}</> : <>Yapea {soles(o.total)}</>
   return (
     <Screen nav={false}>
       <BackButton to="/comensal/carrito" label="Carrito" />
@@ -395,11 +436,39 @@ export function PayPage() {
           <TriangleAlert className="shrink-0" size={20} /><div><b>Pago rechazado.</b> {rejected}</div>
         </div>
       )}
+      {!cierre.abierto && !challenge ? (
+        <div className="mt-4 space-y-3" data-testid="pago-bloqueado">
+          <CierreBanner siempre />
+          <p className="text-center text-sm text-gris">No se inició ningún cobro. Tus porciones se liberarán solas; vuelve mañana antes de las {cierre.horaCierre} a. m.</p>
+        </div>
+      ) : (
       <div className="mt-4">
-        {o.payment_method === 'yape' && <YapePayForm order={o} onResult={onResult} />}
+        {o.payment_method === 'yape' && (
+          <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-crema-200 p-1" role="tablist" aria-label="Cómo pagar con Yape">
+            {([['codigo', 'Código de aprobación', <KeyRound key="k" size={15} />], ['constancia', 'Subir constancia', <Upload key="u" size={15} />]] as const).map(([k, t, ic]) => (
+              <button key={k} role="tab" aria-selected={yapeVia === k} onClick={() => setYapeVia(k)}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-[13px] font-bold ${yapeVia === k ? 'bg-white text-[#742284] shadow-sm' : 'text-cafe'}`}>{ic}{t}</button>
+            ))}
+          </div>
+        )}
+        {o.payment_method === 'yape' && yapeVia === 'codigo' && <YapePayForm order={o} onResult={onResult} />}
+        {o.payment_method === 'yape' && yapeVia === 'constancia' && (
+          <Card className="space-y-3">
+            <div className="flex items-center gap-2 font-bold"><ReceiptText size={18} className="text-[#742284]" /> Yapea y sube tu constancia</div>
+            <p className="text-sm text-gris">Yapeas directo {varias ? 'a cada mamita' : `a ${m?.full_name ?? 'la mamita'}`} y subes la captura de la constancia. {varias ? 'Cada una' : 'Ella'} revisa la constancia y valida tu pago antes de cocinar.</p>
+            <Button loading={cambiando} onClick={async () => {
+              setCambiando(true)
+              try { await api.usarConstancia(o.id); await load() } catch (e) { toast(mensajeError(e), 'error') } finally { setCambiando(false) }
+            }}><Upload size={17} /> Pagar con constancia</Button>
+          </Card>
+        )}
         {o.payment_method === 'tarjeta' && <CardPayForm order={o} onResult={onResult} />}
-        {o.payment_method === 'yape_manual' && <ManualYape order={o} mamita={m} onSent={() => { cart.clear(); nav(`/comensal/confirmado/${o.id}`, { replace: true }) }} onError={load} />}
+        {o.payment_method === 'plin_manual' && <ManualYape order={o} mamita={m} onSent={() => { cart.clear(); nav(`/comensal/confirmado/${o.id}`, { replace: true }) }} onError={load} />}
+        {o.payment_method === 'yape_manual' && (varias
+          ? <ConstanciasGrupo grupo={grupo!} onSent={() => { cart.clear(); nav(`/comensal/confirmado/${o.id}`, { replace: true }) }} onError={load} />
+          : <ManualYape order={o} mamita={m} onSent={() => { cart.clear(); nav(`/comensal/confirmado/${o.id}`, { replace: true }) }} onError={load} />)}
       </div>
+      )}
       {varias ? (
         <Card className="mt-4 space-y-2">
           {grupo!.map((x) => (
@@ -420,28 +489,31 @@ function ManualYape({ order, mamita, onSent, onError }: { order: Order; mamita: 
   const [voucher, setVoucher] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const plin = order.payment_method === 'plin_manual'
+  const app = plin ? 'Plin' : 'Yape'
+  const numero = (plin ? mamita?.plin_phone || mamita?.yape_phone : mamita?.yape_phone) ?? ''
   async function copy() {
-    try { await navigator.clipboard.writeText((mamita?.yape_phone ?? '').replace(/\s/g, '')); setCopied(true); setTimeout(() => setCopied(false), 2000) }
+    try { await navigator.clipboard.writeText(numero.replace(/\s/g, '')); setCopied(true); setTimeout(() => setCopied(false), 2000) }
     catch { toast('No se pudo copiar. Anótalo manualmente.', 'info') }
   }
   async function send() {
-    if (!voucher[0]) return toast('Adjunta la captura de tu Yape', 'error')
+    if (!voucher[0]) return toast(`Adjunta la captura de tu ${app}`, 'error')
     setBusy(true)
     try { await api.submitVoucher(order.id, voucher[0]); onSent() } catch (e) { toast(mensajeError(e), 'error'); onError() } finally { setBusy(false) }
   }
   return (
     <>
       <Card>
-        <div className="text-xs text-gris">Yapea a</div>
-        <div className="mt-0.5 text-lg font-bold">{mamita?.yape_name || mamita?.full_name}</div>
+        <div className="flex items-center justify-between"><div className="text-xs text-gris">{plin ? 'Plinea a' : 'Yapea a'}</div>{plin && <PlinMark />}</div>
+        <div className="mt-0.5 text-lg font-bold">{(plin ? mamita?.plin_name || mamita?.yape_name : mamita?.yape_name) || mamita?.full_name}</div>
         <div className="mt-2 flex items-center justify-between rounded-2xl bg-crema px-4 py-3">
-          <span className="font-mono text-xl font-bold tracking-wider">{mamita?.yape_phone || '—'}</span>
+          <span className="font-mono text-xl font-bold tracking-wider" data-testid="numero-pago">{numero || '—'}</span>
           <button onClick={copy} className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-guinda shadow-sm">
             {copied ? <><Check size={14} /> Copiado</> : <><Copy size={14} /> Copiar</>}
           </button>
         </div>
         <ol className="mt-4 space-y-2 text-sm text-cafe">
-          {['Abre tu app de Yape.', `Yapea exactamente ${soles(order.total)} a este número.`, 'Toma una captura de la constancia.', 'Adjúntala aquí y envía tu pedido.'].map((t, i) => (
+          {[`Abre tu app de ${app}.`, `${plin ? 'Plinea' : 'Yapea'} exactamente ${soles(order.total)} a este número.`, 'Toma una captura de la constancia.', 'Adjúntala aquí y envía tu pedido.'].map((t, i) => (
             <li key={i} className="flex gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-guinda-50 text-xs font-bold text-guinda">{i + 1}</span>{t}</li>
           ))}
         </ol>
@@ -450,6 +522,36 @@ function ManualYape({ order, mamita, onSent, onError }: { order: Order; mamita: 
       <ImagePicker images={voucher} onChange={setVoucher} max={1} kind="voucher" label="Adjuntar captura" />
       <Button className="mt-5" onClick={send} loading={busy} disabled={!voucher[0]}>Enviar constancia y pedido</Button>
     </>
+  )
+}
+
+/** Constancias de Yape cuando el pedido junta platos de varias mamitas: un Yape y una captura por cada una */
+function ConstanciasGrupo({ grupo, onSent, onError }: { grupo: Order[]; onSent: () => void; onError: () => void }) {
+  const { toast } = useToast()
+  const [ms, setMs] = useState<Record<string, MamitaPublic | null>>({})
+  const [caps, setCaps] = useState<Record<string, string[]>>({})
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    Promise.all(grupo.map(async (x) => [x.mamita_id, await api.getMamita(x.mamita_id).catch(() => null)] as const)).then((r) => setMs(Object.fromEntries(r)))
+  }, [grupo])
+  const listos = grupo.every((x) => caps[x.id]?.[0])
+  async function send() {
+    if (!listos) return toast('Adjunta la constancia de cada mamita', 'error')
+    setBusy(true)
+    try { for (const x of grupo) await api.submitVoucher(x.id, caps[x.id][0]); onSent() } catch (e) { toast(mensajeError(e), 'error'); onError() } finally { setBusy(false) }
+  }
+  return (
+    <div className="space-y-4">
+      {grupo.map((x, i) => (
+        <Card key={x.id}>
+          <div className="text-[11px] font-extrabold uppercase tracking-wider text-gris">Yape {i + 1} de {grupo.length}</div>
+          <div className="mt-0.5 flex items-center justify-between gap-2"><b>{ms[x.mamita_id]?.yape_name || x.mamita_name}</b><b className="text-guinda">{soles(x.total)}</b></div>
+          <div className="mt-1 font-mono text-lg font-bold tracking-wider">{ms[x.mamita_id]?.yape_phone || '—'}</div>
+          <div className="mt-3"><ImagePicker images={caps[x.id] ?? []} onChange={(v) => setCaps({ ...caps, [x.id]: v })} max={1} kind="voucher" label={`Constancia para ${x.mamita_name.split(' ')[0]}`} /></div>
+        </Card>
+      ))}
+      <Button onClick={send} loading={busy} disabled={!listos}>Enviar {grupo.length} constancias</Button>
+    </div>
   )
 }
 
@@ -470,7 +572,7 @@ export function ConfirmedPage() {
         {o?.payment_id && <div className="mt-2 text-xs text-white/80">N.° de operación: {o.payment_id}</div>}
         <p className="mt-4 max-w-[300px] text-white/90">
           {o?.paid_at ? `Pago aprobado con ${o.payment_method === 'yape' ? 'Yape' : 'tarjeta'} ✓ La mamita ya recibió tu pedido.`
-            : o?.payment_method === 'yape_manual' ? 'Ella revisará tu constancia y te avisaremos cuando lo acepte.'
+            : o?.payment_method === 'yape_manual' || o?.payment_method === 'plin_manual' ? 'Ella revisará tu constancia y te avisaremos cuando lo acepte.'
             : 'Ten listo el pago en efectivo al recibir tu pedido.'}
         </p>
         {grupo.map((x) => (
@@ -486,4 +588,9 @@ export function ConfirmedPage() {
       </div>
     </div>
   )
+}
+
+/** Marca de Plin (color celeste de la app) */
+export function PlinMark() {
+  return <span className="inline-flex items-center gap-1 rounded-full bg-[#00b6d6] px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-white">Plin</span>
 }

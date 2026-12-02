@@ -1,9 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Api, ImageKind } from './api'
 import type {
-  AdminDatos, AppNotification, Dish, DishView, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput, PointsEntry, Profile,
-  RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput,
-} from '../lib/types'
+  AdminDatos, AppNotification, CierreModo, EstadoPedidos, InteraccionTipo, Dish, DishView, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput, PointsEntry, Profile,
+  RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto } from '../lib/types'
 import { uid } from '../lib/format'
 
 const num = (x: unknown) => (x == null ? 0 : Number(x))
@@ -21,7 +20,7 @@ const DISH_FIELDS: (keyof Dish)[] = [
 const PROFILE_EDITABLE: (keyof Profile)[] = [
   'full_name', 'phone', 'zone', 'address', 'allergies', 'other_allergies', 'preferences', 'avoid_foods',
   'public_zone_label', 'bio', 'home_description', 'show_home', 'home_photos', 'avatar_url', 'yape_name', 'yape_phone', 'lat', 'lng',
-  'onboarded', 'home_lat', 'home_lng',
+  'onboarded', 'home_lat', 'home_lng', 'house_rules', 'bienvenida_vista', 'plin_name', 'plin_phone',
 ]
 
 function mapDish(r: Record<string, unknown>): DishView {
@@ -99,7 +98,31 @@ export class SupabaseApi implements Api {
   }
   async signOut() { await this.sb.auth.signOut(); this.uidCache = null }
   async resetPassword(email: string) {
-    check(await this.sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname }))
+    // el enlace del correo debe llevar a una página web real: desde el APK (https://localhost) o un archivo HTML
+    // no hay dirección pública, así que se usa la web publicada (config.js → webUrl) o, si no hay, la "Site URL" de Supabase
+    const cfg = window.MAMAYS_CONFIG?.webUrl?.trim()
+    const publica = /^https?:$/.test(location.protocol) && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)
+    const redirectTo = cfg || (publica ? location.origin + location.pathname : undefined)
+    check(await this.sb.auth.resetPasswordForEmail(email.trim(), redirectTo ? { redirectTo } : {}))
+  }
+  async verificarCodigoRecuperacion(email: string, codigo: string) {
+    const { error } = await this.sb.auth.verifyOtp({ email: email.trim(), token: codigo.replace(/\D/g, ''), type: 'recovery' })
+    if (error) throw new Error(error.message)
+  }
+  async cambiarContrasena(nueva: string) {
+    const { data } = await this.sb.auth.getSession()
+    if (!data.session) throw new Error('SIN_SESION_RECUPERACION')
+    const { error } = await this.sb.auth.updateUser({ password: nueva })
+    if (error) throw new Error(error.message)
+    this.uidCache = null
+    const p = await this.currentProfile()
+    if (!p) throw new Error('No encontramos tu perfil. Escríbenos para ayudarte.')
+    return p
+  }
+  /** Aviso cuando alguien entra por el enlace «restablecer contraseña» del correo */
+  alRecuperar(cb: () => void) {
+    const { data } = this.sb.auth.onAuthStateChange((ev) => { if (ev === 'PASSWORD_RECOVERY') cb() })
+    return () => data.subscription.unsubscribe()
   }
   async updateProfile(patch: Partial<Profile>) {
     const id = await this.myId()
@@ -185,11 +208,48 @@ export class SupabaseApi implements Api {
     return (rows ?? []).map(mapOrder)
   }
 
+  // ---------- Cierre, constancia, tenedores, interacciones ----------
+  async estadoPedidos() {
+    const r = check(await this.sb.rpc('estado_pedidos')) as EstadoPedidos
+    return { ...r, abierto: !!r.abierto }
+  }
+  async usarConstancia(orderId: string) { check(await this.sb.rpc('usar_constancia', { p_order: orderId })) }
+  /** Supabase Realtime: cada aviso nuevo del usuario llega al instante (la seguridad RLS filtra solo los suyos) */
+  suscribirCambios(cb: () => void) {
+    const ch = this.sb.channel(`avisos-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => cb())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders' }, () => cb())
+      .subscribe()
+    return () => { void this.sb.removeChannel(ch) }
+  }
+  async avisarLlegada(orderId: string) {
+    check(await this.sb.rpc('avisar_llegada', { p_order: orderId }))
+  }
+  async calificarComensal(orderId: string, rating: number, body = '') {
+    check(await this.sb.rpc('calificar_comensal', { p_order: orderId, p_rating: rating, p_body: body }))
+  }
+  async reputacion(ids: string[]) {
+    if (!ids.length) return {}
+    const rows = (check(await this.sb.rpc('reputacion_comensales', { p_ids: ids })) ?? []) as { comensal_id: string; promedio: number; total: number }[]
+    return Object.fromEntries(rows.map((r) => [r.comensal_id, { promedio: Number(r.promedio), total: Number(r.total) }]))
+  }
+  async misCalificacionesAComensales() {
+    const rows = (check(await this.sb.from('comensal_ratings').select('order_id, rating').eq('mamita_id', await this.myId())) ?? []) as { order_id: string; rating: number }[]
+    return Object.fromEntries(rows.map((r) => [r.order_id, r.rating]))
+  }
+  registrarInteraccion(tipo: InteraccionTipo, ref?: string, detalle: Record<string, unknown> = {}) {
+    void this.sb.rpc('registrar_interaccion', { p_tipo: tipo, p_ref: ref ?? null, p_detalle: detalle }).then(() => {}, () => {})
+  }
+  async adminSetCierre(modo: CierreModo, hora?: string) {
+    const r = check(await this.sb.rpc('admin_set_cierre', { p_modo: modo, p_hora: hora ?? null })) as EstadoPedidos
+    return { ...r, abierto: !!r.abierto }
+  }
+
   // ---------- Administrador ----------
   async adminDatos(desde: string, hasta: string) {
     const r = check(await this.sb.rpc('admin_datos', { p_desde: desde, p_hasta: hasta })) as AdminDatos
     return {
-      comision_pct: Number(r.comision_pct), usuarios: r.usuarios,
+      comision_pct: Number(r.comision_pct), comision_plato: Number(r.comision_plato ?? 3), contacto: r.contacto, usuarios: r.usuarios, cierre: r.cierre, interacciones: r.interacciones ?? {},
       pedidos: (r.pedidos ?? []).map((o) => ({
         ...o, subtotal: Number(o.subtotal), delivery_cost: Number(o.delivery_cost), discount: Number(o.discount ?? 0), total: Number(o.total),
         comision: Number(o.comision ?? 0), comensal_allergies: o.comensal_allergies ?? [],
@@ -198,6 +258,16 @@ export class SupabaseApi implements Api {
     }
   }
   async adminSetComision(pct: number) { return Number(check(await this.sb.rpc('admin_set_comision', { p_pct: pct }))) }
+  async comisionPlato() { return Number(check(await this.sb.rpc('comision_plato'))) }
+  async adminSetComisionPlato(monto: number) { return Number(check(await this.sb.rpc('admin_set_comision_plato', { p_monto: monto }))) }
+  async adminRestablecerClave(dato: string, nueva: string) {
+    return check(await this.sb.rpc('admin_restablecer_clave', { p_dato: dato, p_nueva: nueva })) as { nombre: string; rol: string; ingresa_con: string }
+  }
+  async contacto(): Promise<Contacto> {
+    const r = check(await this.sb.from('app_config').select('contacto_whatsapp, contacto_horario, contacto_nombre').eq('id', 1).maybeSingle()) as Record<string, string> | null
+    return { whatsapp: r?.contacto_whatsapp ?? '', horario: r?.contacto_horario ?? '', nombre: r?.contacto_nombre ?? '' }
+  }
+  async adminSetContacto(c: Contacto) { check(await this.sb.rpc('admin_set_contacto', { p_whatsapp: c.whatsapp, p_horario: c.horario, p_nombre: c.nombre })) }
   async comisionPct() { return Number(check(await this.sb.rpc('comision_pct'))) }
 
   // ---------- Monedas Mamays ----------

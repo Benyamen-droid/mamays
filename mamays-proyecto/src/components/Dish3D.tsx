@@ -3,6 +3,7 @@
  * Arma un plato de cerámica en 3D y "sirve" encima la foto real de la comida, con relieve
  * calculado a partir de la propia foto. Se gira con el dedo, se acerca con dos dedos y gira solo.
  */
+import { respaldoRemoto } from '../data/realPhotos'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -124,7 +125,10 @@ export function Dish3DViewer({ src, name, onClose }: { src?: string; name: strin
 
     async function serve() {
       let img: HTMLImageElement
-      try { img = await loadImage(src || dishFallbackArt(name)) } catch { img = await loadImage(dishFallbackArt(name)) }
+      const remota = src ? respaldoRemoto(src) : null
+      try { img = await loadImage(src || dishFallbackArt(name)) } catch {
+        try { if (!remota) throw 0; img = await loadImage(remota) } catch { img = await loadImage(dishFallbackArt(name)) }
+      }
       const { color, height, alpha } = buildTextures(img)
       // malla subdividida para que el relieve tenga detalle; el borde circular lo da el alphaMap
       const plane = new THREE.PlaneGeometry(1.76, 1.76, 220, 220)

@@ -3,13 +3,15 @@ import { MAMAYS_CORAL, MamaysLogo } from './Brand'
 import { useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Bell, ChevronLeft, Clock, Coins, DoorOpen, House, ImagePlus, Leaf, LogOut, Minus, Plus, ReceiptText, RotateCcw, Salad, ShoppingBag, Sparkles, Store, Target, TriangleAlert, Truck, UserRound, X,
+  Bell, ChefHat, ChevronLeft, Clock, Coins, CookingPot, DoorOpen, ImagePlus, Leaf, LogOut, Minus, Plus, RotateCcw, Salad, ShoppingBag, Soup, Sparkles, Store, TriangleAlert, Truck, UserRound, UtensilsCrossed, X,
 } from 'lucide-react'
 import { useAuth, useCart, useNotifications, useToast } from '../context/AppContext'
 import { api } from '../data'
 import type { ImageKind } from '../data/api'
 import { comprimirImagen, primerNombre } from '../lib/format'
 import { dishArt } from '../data/demoArt'
+import { respaldoRemoto } from '../data/realPhotos'
+import { Hirviendo, Ollitas } from './Cocina'
 
 /* ---------------- Marca ---------------- */
 /** Logo oficial de Mamays (vector). Coral sobre fondo claro; blanco sobre coral. */
@@ -29,13 +31,9 @@ export function Avatar({ name, url, size = 44 }: { name: string; url?: string; s
   )
 }
 
+/** Calificación de las mamitas: en OLLITAS (el color cambia según sea baja, media o alta). Los platos van en tenedores. */
 export function Stars({ value, count, className = '' }: { value: number | null; count?: number; className?: string }) {
-  if (value == null) return <span className={`text-xs text-gris ${className}`}>Nuevo</span>
-  return (
-    <span className={`text-xs text-gris ${className}`}>
-      <span className="text-[#E9A23B]">★</span> {value.toFixed(1)}{count != null && <span> ({count})</span>}
-    </span>
-  )
+  return <Ollitas value={value} count={count} size={14} className={`align-middle ${className}`} />
 }
 
 /* ---------------- Foto de plato con respaldo ---------------- */
@@ -48,11 +46,18 @@ export function dishFallbackArt(name: string) {
 }
 
 export function DishPhoto({ src, alt, className = '', onClick }: { src?: string; alt: string; className?: string; onClick?: () => void }) {
-  const [failed, setFailed] = useState(false)
+  // 1) foto incluida en la app → 2) la misma foto desde internet → 3) ilustración
+  const [paso, setPaso] = useState(0)
+  const remota = src ? respaldoRemoto(src) : null
+  const actual = !src ? null : paso === 0 ? src : paso === 1 && remota ? remota : null
   const art = dishFallbackArt(alt)
-  return <img src={!src || failed ? art : src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer"
-    onError={() => setFailed(true)} onClick={onClick} className={className} />
+  return <img src={actual ?? art} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+    onError={() => setPaso((x) => (x === 0 && remota ? 1 : 2))} onClick={onClick} className={className} />
 }
+
+/** Leyenda bajo cada foto de plato: es una foto de referencia */
+export const FotoRef = ({ nombre, className = '' }: { nombre: string; className?: string }) =>
+  <p className={`foto-ref ${className}`} data-testid="foto-ref">📷 Foto referencial · {nombre}</p>
 
 /* ---------------- Botones ---------------- */
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'dark' | 'ghost' | 'danger'; loading?: boolean; full?: boolean }
@@ -172,7 +177,12 @@ export function StockBar({ available, portions }: { available: number; portions:
 export function EmptyState({ icon, title, text, action }: { icon: ReactNode; title: string; text: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-6 py-12 text-center">
-      <div className="mb-4 grid h-16 w-16 place-items-center rounded-full bg-guinda-50 text-guinda">{icon}</div>
+      <div className="relative mb-4">
+        <svg viewBox="0 0 60 22" className="absolute -top-5 left-1/2 w-12 -translate-x-1/2 text-guinda/40" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+          <path className="steam" d="M16 20c-4-5 4-8 0-14" /><path className="steam" style={{ animationDelay: '.5s' }} d="M30 20c-4-5 4-8 0-16" /><path className="steam" style={{ animationDelay: '1s' }} d="M44 20c-4-5 4-8 0-14" />
+        </svg>
+        <div className="grid h-16 w-16 place-items-center rounded-full border-[3px] border-white bg-guinda-50 text-guinda shadow-[0_0_0_2px_#FCD5D2]">{icon}</div>
+      </div>
       <div className="font-serif text-xl font-bold text-cafe">{title}</div>
       <p className="mt-1 max-w-[280px] text-sm text-gris">{text}</p>
       {action && <div className="mt-5 w-full max-w-[260px]">{action}</div>}
@@ -182,10 +192,7 @@ export function EmptyState({ icon, title, text, action }: { icon: ReactNode; tit
 
 export function Loading({ text = 'Cargando…' }: { text?: string }) {
   return (
-    <div className="flex flex-col items-center gap-3 py-16 text-sm text-gris">
-      <span className="h-8 w-8 animate-spin rounded-full border-[3px] border-guinda border-t-transparent" />
-      {text}
-    </div>
+    <div className="py-6"><Hirviendo texto={text} /></div>
   )
 }
 
@@ -262,7 +269,7 @@ export function Header() {
   if (!profile) return null
   const base = inicioDe(profile.role)
   return (
-    <header className="sticky top-0 z-30 border-b border-borde/70 bg-white/95 backdrop-blur safe-top">
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur safe-top">
       <div className="flex items-center justify-between px-4 py-2.5">
         <Link to={base} aria-label="Ir al inicio de MAMAYS"><Logo small /></Link>
         <div className="flex items-center gap-1.5">
@@ -283,6 +290,7 @@ export function Header() {
             className="ml-0.5 grid h-10 w-10 place-items-center rounded-full text-gris hover:bg-crema"><LogOut size={18} /></button>
         </div>
       </div>
+      <div className="aguayo h-[10px] w-full" aria-hidden />
     </header>
   )
 }
@@ -293,27 +301,27 @@ export function BottomNav() {
   if (!profile || profile.role === 'admin') return null
   const items = profile.role === 'mamita'
     ? [
-        { to: '/mamita', label: 'Inicio', icon: <House size={21} /> },
-        { to: '/mamita/platos', label: 'Mis platos', icon: <Target size={21} /> },
+        { to: '/mamita', label: 'Inicio', icon: <CookingPot size={21} /> },
+        { to: '/mamita/platos', label: 'Mis platos', icon: <Soup size={21} /> },
         { to: '/mamita/pedidos', label: 'Pedidos', icon: <ShoppingBag size={21} /> },
         { to: '/mamita/monedas', label: 'Monedas', icon: <Coins size={21} /> },
-        { to: '/mamita/perfil', label: 'Mi perfil', icon: <UserRound size={21} /> },
+        { to: '/mamita/perfil', label: 'Mi perfil', icon: <ChefHat size={21} /> },
       ]
     : [
-        { to: '/comensal', label: 'Inicio', icon: <House size={21} /> },
-        { to: '/comensal/pedidos', label: 'Mis pedidos', icon: <ReceiptText size={21} /> },
+        { to: '/comensal', label: 'Inicio', icon: <CookingPot size={21} /> },
+        { to: '/comensal/pedidos', label: 'Mis pedidos', icon: <UtensilsCrossed size={21} /> },
         { to: '/comensal/monedas', label: 'Monedas', icon: <Coins size={21} /> },
         { to: '/comensal/perfil', label: 'Mi perfil', icon: <UserRound size={21} /> },
       ]
   const active = (to: string) => (to === '/mamita' || to === '/comensal' ? loc.pathname === to : loc.pathname.startsWith(to))
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[480px] border-t border-borde bg-white safe-bottom" aria-label="Navegación principal">
-      <div className="flex">
+    <nav className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[480px] rounded-t-[22px] bg-white shadow-[0_-8px_24px_-12px_rgb(70_25_25/0.35)] safe-bottom" aria-label="Navegación principal">
+      <div className="flex px-1">
         {items.map((it) => (
           <Link key={it.to} to={it.to} aria-current={active(it.to) ? 'page' : undefined}
-            className={`relative flex flex-1 flex-col items-center gap-0.5 pb-2 pt-2.5 text-[11px] font-semibold ${active(it.to) ? 'text-guinda' : 'text-gris'}`}>
-            {active(it.to) && <span className="absolute top-0 h-[3px] w-8 rounded-b-full bg-guinda" />}
-            {it.icon}{it.label}
+            className={`relative flex flex-1 flex-col items-center gap-0.5 pb-2 pt-2 text-[11px] font-bold ${active(it.to) ? 'text-guinda' : 'text-gris'}`}>
+            <span className={`grid h-8 w-12 place-items-center rounded-full transition ${active(it.to) ? 'bg-guinda text-white shadow-[0_6px_12px_-6px_rgb(211_52_52/0.9)]' : ''}`}>{it.icon}</span>
+            {it.label}
           </Link>
         ))}
       </div>
@@ -335,7 +343,8 @@ export function PageTitle({ eyebrow, title, text }: { eyebrow: string; title: Re
   return (
     <div className="mb-5">
       <Eyebrow>{eyebrow}</Eyebrow>
-      <h1 className="mt-1.5 font-serif text-[30px] font-bold leading-[1.1] text-tinta">{title}</h1>
+      <h1 className="mt-1 font-serif text-[30px] font-extrabold leading-[1.08] text-tinta">{title}</h1>
+      <svg viewBox="0 0 200 12" className="mt-1 h-2.5 w-28 text-coral/70" aria-hidden><path d="M3 8 C40 2, 70 11, 105 6 S170 3, 197 7" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" /></svg>
       {text && <p className="mt-2 text-[15px] text-gris">{text}</p>}
     </div>
   )

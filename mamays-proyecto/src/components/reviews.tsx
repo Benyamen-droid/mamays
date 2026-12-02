@@ -1,24 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BadgeCheck, MessageCircle, Send, Star, Trash2 } from 'lucide-react'
+import { BadgeCheck, MessageCircle, Send, Trash2 } from 'lucide-react'
 import { api, mensajeError } from '../data'
 import { useAuth, useToast } from '../context/AppContext'
 import type { Review } from '../lib/types'
 import { haceCuanto } from '../lib/format'
 import { Avatar, Button } from './ui'
+import { Ollitas, OllitasInput, Tenedores, TenedoresInput } from './Cocina'
 
-export function StarsInput({ value, onChange, size = 30, label }: { value: number; onChange: (n: number) => void; size?: number; label: string }) {
-  return (
-    <div className="flex gap-1" role="radiogroup" aria-label={label}>
-      {[1, 2, 3, 4, 5].map((n) => (
-        <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${label}: ${n} estrellas`} onClick={() => onChange(n)}
-          className={n <= value ? 'text-[#E9A23B]' : 'text-[#dccfcf]'}><Star size={size} fill="currentColor" /></button>
-      ))}
-    </div>
-  )
+/** Calificar: la mamita en OLLITAS y cada plato en TENEDORES */
+export function StarsInput({ value, onChange, label, tipo = 'olla' }: { value: number; onChange: (n: number) => void; size?: number; label: string; tipo?: 'olla' | 'tenedor' }) {
+  return tipo === 'tenedor' ? <TenedoresInput value={value} onChange={onChange} label={label} /> : <OllitasInput value={value} onChange={onChange} label={label} />
 }
 
-export function StarsRow({ n }: { n: number }) {
-  return <span className="text-[13px] tracking-tight text-[#E9A23B]" aria-label={`${n} de 5 estrellas`}>{'★'.repeat(n)}<span className="text-[#e5d9d9]">{'★'.repeat(5 - n)}</span></span>
+export function StarsRow({ n, tipo = 'olla' }: { n: number; tipo?: 'olla' | 'tenedor' }) {
+  return tipo === 'tenedor' ? <Tenedores value={n} size={14} /> : <Ollitas value={n} size={14} />
 }
 
 /** Una reseña o comentario, con la respuesta de la mamita y opciones según quién mira */
@@ -47,7 +42,7 @@ export function ReviewItem({ r, canReply, onChanged, label }: { r: Review; canRe
             {r.verified && <span className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-ok"><BadgeCheck size={13} /> Compra verificada</span>}
             <span className="text-[11px] text-gris">{haceCuanto(r.created_at)}</span>
           </div>
-          {r.rating != null && <StarsRow n={r.rating} />}
+          {r.rating != null && <StarsRow n={r.rating} tipo={r.kind === 'dish' ? 'tenedor' : 'olla'} />}
           {r.body && <p className="mt-0.5 whitespace-pre-line text-[14px] text-tinta">{r.body}</p>}
           {r.reply && !replying && (
             <div className="mt-2 rounded-xl bg-guinda-50 px-3 py-2 text-[13px]">

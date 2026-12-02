@@ -81,13 +81,14 @@ export const CLOSED_STATUSES: OrderStatus[] = ['entregado', 'rechazado', 'cancel
 
 /** Recorrido visible en el timeline del comensal, según la modalidad */
 export function timelineSteps(mode: OrderMode): OrderStatus[] {
-  return ['enviado', 'aceptado', 'preparando', mode === 'delivery' ? 'en_camino' : 'listo', 'entregado']
+  return mode === 'delivery' ? ['enviado', 'aceptado', 'preparando', 'listo', 'en_camino', 'entregado'] : ['enviado', 'aceptado', 'preparando', 'listo', 'entregado']
 }
 
 /** Texto del estado según la modalidad (comer en el hogar usa sus propias palabras) */
 export function statusLabel(s: OrderStatus, mode: OrderMode) {
   if (mode === 'en_casa' && s === 'listo') return 'Tu mesa está lista'
   if (mode === 'en_casa' && s === 'entregado') return 'Atendido en el hogar'
+  if (mode === 'delivery' && s === 'listo') return 'Listo para salir'
   return STATUS_LABEL[s]
 }
 
@@ -131,8 +132,9 @@ export function nextStatus(status: OrderStatus, mode: OrderMode): OrderStatus | 
     case 'aceptado':
       return 'preparando'
     case 'preparando':
-      return mode === 'delivery' ? 'en_camino' : 'listo'
+      return 'listo'
     case 'listo':
+      return mode === 'delivery' ? 'en_camino' : 'entregado'
     case 'en_camino':
       return 'entregado'
     default:
@@ -142,6 +144,7 @@ export function nextStatus(status: OrderStatus, mode: OrderMode): OrderStatus | 
 
 export function nextActionLabel(s: OrderStatus, mode: OrderMode) {
   if (s === 'listo' && mode === 'en_casa') return 'Mesa lista para recibir'
+  if (s === 'listo' && mode === 'delivery') return 'Marcar listo para enviar'
   if (s === 'entregado' && mode === 'en_casa') return 'Comensal atendido'
   return NEXT_ACTION_LABEL[s] ?? 'Actualizar'
 }
@@ -174,6 +177,7 @@ export const PAYMENT_LABEL: Record<string, string> = {
   yape: 'Yape en línea',
   tarjeta: 'Tarjeta de crédito/débito',
   yape_manual: 'Yape a la mamita (constancia)',
+  plin_manual: 'Plin a la mamita (constancia)',
   efectivo: 'Efectivo al recibir',
 }
 

@@ -18,7 +18,7 @@ export const fechaCorta = (key: string) => {
 export function franja(h: number) { return h < 11 ? 'Mañana (antes de 11)' : h < 15 ? 'Mediodía (11–15)' : h < 18 ? 'Tarde (15–18)' : 'Noche (desde 18)' }
 const FRANJAS = ['Mañana (antes de 11)', 'Mediodía (11–15)', 'Tarde (15–18)', 'Noche (desde 18)']
 export const MODO_TXT: Record<string, string> = { delivery: 'Delivery', recojo: 'Recojo', en_casa: 'Comer en el hogar' }
-export const PAGO_TXT: Record<string, string> = { yape: 'Yape en línea', tarjeta: 'Tarjeta', yape_manual: 'Yape con constancia', efectivo: 'Efectivo' }
+export const PAGO_TXT: Record<string, string> = { yape: 'Yape en línea', tarjeta: 'Tarjeta', yape_manual: 'Yape con constancia', plin_manual: 'Plin con constancia', efectivo: 'Efectivo' }
 export function frecuencia(n: number) { return n >= 10 ? 'Fiel (10+ pedidos)' : n >= 4 ? 'Frecuente (4–9)' : n >= 2 ? 'Ocasional (2–3)' : 'Nuevo (1 pedido)' }
 const SEGMENTOS_FREC = ['Fiel (10+ pedidos)', 'Frecuente (4–9)', 'Ocasional (2–3)', 'Nuevo (1 pedido)']
 
@@ -55,6 +55,7 @@ export function analizar(datos: AdminDatos, desdeMs: number, hastaMs: number) {
     mamitasActivas: new Set(ent.map((o) => o.mamita_id)).size,
     platosVendidos: ent.reduce((a, o) => a + o.items.reduce((b, i) => b + i.qty, 0), 0),
     pctComision: datos.comision_pct,
+    comisionPlato: datos.comision_plato ?? 3,
   }
 
   // ---- ventas por día (incluye días sin ventas) ----
