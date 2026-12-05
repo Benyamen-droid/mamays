@@ -123,6 +123,216 @@ Para cambiar Supabase sin recompilar, edita `config.js` dentro de la carpeta pub
 
 ---
 
+## Novedades 7.0 · Pedidos todo el día, pago único a MAMAYS, delivery con aliados y Navidad
+
+- **Pedidos abiertos todo el día.** Ya no hay cierre a las 10:00.
+- **Alerta de las 11:30 a. m.** Mamitas, comensales y administración ven en la app el aviso «¡Revisa tus pedidos!». Al aparecer, **el celular vibra** y **una voz lee el aviso** (con un botón «Escuchar el aviso» para repetirlo). En la APK también llega como notificación del celular con vibración, aunque la app esté cerrada; al tocarla se abre la app en tus pedidos y la voz lee el aviso.
+- **Un solo número de pago:** +51 982 377 173 (Zorayda Paola Flores), con su QR. Es una cuenta Plin, y **también se puede pagar desde Yape** (Yape permite enviar a números Plin) o desde la app del banco. El comensal adjunta la **captura** y escribe el **código de operación**. Las mamitas ya no registran números de pago.
+- **El camino del dinero:** el comensal paga los platitos por Yape o Plin a la cuenta MAMAYS → MAMAYS **retiene el 15 %** → la **mamá recibe el 85 %** del precio. El admin puede ajustar el porcentaje (2 % a 30 %).
+- **Delivery pagado aparte, directo al aliado:** el carrito y la pantalla de pago muestran «Paga S/ X directo a Nodo Delivery / DeliBoy» con su número (copiar / llamar). Ese monto no entra al pago a MAMAYS, ni al 15 %, ni al abono a la mamá. El cupón «Delivery gratis» ahora se devuelve como descuento en los platitos.
+- **Stock por plato.** La mamita elige cuántos platos ofrece (atajos 5/10/15/20/30).
+- **Delivery con aliados:** Nodo Delivery (+51 924 666 206, desde las 9:00) y DeliBoy (+51 994 323 818, 24 h). Mapa con zonas, zona detectada automáticamente (el comensal puede cambiarla) y tarifa según el tramo. Trabajan con todas las mamitas.
+- **Platos en 3D más nítidos:** texturas de hasta 2048 px con enfoque, iluminación de estudio y sombras más finas.
+- **Temática navideña en toda la app:** nieve, guirnalda de luces con botitas, bastones y dulces, chullo navideño en tu foto, gorro de Papá Noel en el logo, adornos colgantes en cada cabecera, barra inferior de caramelo, Papá Noel que se asoma a saludar, portada navideña. Se activa sola del 1 de diciembre al 6 de enero. La nieve se puede quitar.
+- **«Mis platitos publicados» en el perfil de la mamita:** al tocarlo se despliegan ahí mismo todos sus platitos (foto, precio, estado y stock); cada uno abre su edición.
+- **Rol REPARTIDOR ALIADO** (nuevo): entra **solo con el número de su servicio**, uno por servicio: Nodo Delivery **924 666 206** y DeliBoy **994 323 818** (cualquier otro número es rechazado, también en la base de datos). Cada uno tiene su propia contraseña; en la demo: DeliBoy `deliboy994` y Nodo `nodo924`. Al ingresar **elige su servicio** (Nodo o DeliBoy; solo puede elegir el que corresponde a su número) y luego ve **6 tarjetas tipo TikTok con todo lo que tiene que hacer**, terminando en «✨ Comenzar». Menú de 4 pestañas: **Pedidos** (listos para recoger y en preparación, con zona, hora límite 12:30–1:30, tramo, tarifa y ruta previa; «Tomar pedido» sin duplicados), **En ruta** (mapa, «Abrir en Maps», **Recogí** y **Entregué** con hora y ubicación, «Reportar problema»), **Historial** (a tiempo o no) y **Mi cuenta** (tarifas y puntualidad). Comensal, mamá y repartidor ven el MISMO estado del pedido; en camino, el mapa muestra lo recorrido y lo que falta.
+- **Comer en casa de la mamá**: «Listo, te esperamos» con botón **Cómo llegar**; la mamá marca «Entregado (ya le serví)»; sin repartidor ni tarifa. Cada pedido guarda `tipo_entrega` (delivery / casa / recojo).
+- **Aviso de las 11:30 con voz y vibración automáticas** también para el comensal.
+- **Registro de la mamita en UNA pantalla, sin revisión ni espera:** 1) *Tus datos importantes* (celular = su acceso, contraseña, correo opcional para recuperar), 2) *Tu foto y tu nombre* (foto opcional, fecha de nacimiento: 18 años o más), 3) *Tu presentación* (zona general, referencia, dirección privada solo para el repartidor/«Cómo llegar»), 4) *Tu cocina* (fotos opcionales y si se muestran). Sin datos de pago. Botón «❤️ Crear mi cuenta» → la cuenta queda **activa de una vez** (el supervisor recibe «👩‍🍳 Nueva mamita en MAMAYS» y puede suspenderla si hace falta).
+- **Video de bienvenida automático:** empieza solo y pasa solo por sus 6 pasos (marcándolos ✓). Al terminar, si no se acuerda de algo, toca ese paso y se repite solo ese. Luego las **tarjetas en carrusel vertical como TikTok** (con puntitos) y, al final, «🍲 Ir a mi cocina», que la lleva directo a su cocina con su menú (Inicio, Pedidos, Ventas, Mi perfil). *Nota:* algunos celulares no dejan que un video empiece con sonido sin un toque; en ese caso empieza en silencio y aparece «🔊 Toca para escuchar».
+- **Ollita IA para las mamitas:** botón siempre visible con una ollita animada (mueve los ojitos, parpadea y habla). Responde con IA si se configura `ANTHROPIC_API_KEY` en Supabase (función `ollita-ia`). Sin clave, usa respuestas guardadas.
+- **Base de datos:** `supabase/mamays-v7.0.sql` (la regla nueva se controla con `app_config.reglas_v7`).
+
+## Novedades 6.3 · Ventas más simples y perfil sin «Historial»
+
+- **Mis ventas (mamita):**
+  - Debajo de «Lo que vas ganando» están los botones Hoy, 7 días y 30 días, dentro de la cabecera.
+  - Luego vienen el gráfico «Últimos 7 días» y «Tus platos más vendidos».
+  - Se quitaron los cuadros «Ventas de hoy / MAMAYS / Para ti» y el detalle «lo que te queda».
+- **Perfil del comensal:** se quitaron la pestaña «Historial» y el cuadro «Historial de compras» de «Sobre mí». Quedan «Sobre mí» y «Mis datos». El historial completo sigue en «Mis pedidos».
+
+---
+
+## Novedades 6.2 · Video de bienvenida real (sin dibujos ni voz artificial)
+
+- **Video animado eliminado:** se quitaron la señora dibujada, las escenas animadas y la voz de computadora.
+- **Ahora se usa el video real de MAMAYS, con su audio original.** La app elige cómo mostrarlo, en este orden:
+  1. **Video dentro de la app.** Si existe `src/assets/video/bienvenida.mp4`, se reproduce ahí mismo, paso a paso (se detiene en cada uno de los 6 pasos con su cartilla). Funciona sin internet, en el APK, en la web y en el `.html` abierto desde WhatsApp. En el `.html`, el video queda incrustado.
+  2. **YouTube.** Si no hay mp4 y la app está en la web o en el APK (https), usa el reproductor de YouTube, también paso a paso.
+  3. **Portada.** Si YouTube no deja reproducir (archivo `.html` abierto en el celular → «Error 153», o sin internet), muestra la portada del video con «Ver el video en YouTube», que se abre en la app de YouTube con su audio. Después aparece «✨ Comenzar».
+- Si YouTube no responde en 12 s, la app pasa sola a la portada.
+- **El video real ya va dentro de la app:** `src/assets/video/bienvenida.mp4`, de 1:45 y 4,2 MB (640×360). Se quitaron los segundos finales de CapCut. La portada (`portada.jpg`) es la foto de las mamitas.
+- Las 6 cartillas siguen las partes del video:
+
+  | Paso | Cartilla | Empieza |
+  |---|---|---|
+  | 1 | ¡Hola, querida! | 0:00 |
+  | 2 | Lo que ganas | 0:20 |
+  | 3 | No estás sola | 0:36 |
+  | 4 | Tus comensales | 0:48 |
+  | 5 | Tus compromisos | 1:14 |
+  | 6 | Todo en tu guía | 1:29 |
+  | — | Despedida «Bienvenida a casa» | 1:37 |
+
+  Los tiempos están en `VIDEO_BIENVENIDA_PASOS` (`src/lib/constants.ts`). Si cambias el video, actualiza esos 7 números.
+
+---
+
+## Novedades 6.1 · Mapa, horario de entrega y video de YouTube
+
+- **Mapa sin «403 Access blocked»:** los mapas usan los mosaicos de CARTO (datos de OpenStreetMap). Si un proveedor no responde, el mapa cambia solo a Esri y luego a OpenStreetMap. Antes salía bloqueado al abrir la app como archivo `.html` o desde algunas WebView, porque OpenStreetMap exige la cabecera Referer.
+- **Horario de entrega:** la mamita ya no pone el horario de pedidos, que lo fija MAMAYS. En cada platito elige su **horario de entrega**. Ese horario se ve en:
+  - el detalle del plato: «Horario de entrega: 11:30 a. m. – 3:00 p. m.», sin el antiguo «Puedes pedir, pero confirma con la mamita»;
+  - la tarjeta del plato;
+  - su perfil: «horario de entrega».
+- **Aviso «ya salió»:** dice «Llega dentro de su horario de entrega (…)» con el horario de la mamita, en vez del fijo de 12:30 a 1:30 p. m. Requiere `supabase/mamays-v6.1.sql`.
+- **Video de bienvenida desde YouTube, paso a paso:**
+  - Se reproduce el video `m7S5BgL7g-w` con el reproductor de YouTube.
+  - Se detiene al terminar cada uno de los 6 pasos y muestra su cartilla, con «Siguiente paso ▶» y «Otra vez».
+  - Las 6 cartillas se marcan ✓ y se pueden tocar para volver a un paso.
+  - Para fijar el segundo exacto de cada paso, edita `VIDEO_BIENVENIDA_PASOS` en `src/lib/constants.ts`.
+  - Sin internet, o si la app se abre como archivo, se muestra el video animado de la app con un enlace a YouTube.
+- **Sin rango de edad:** el comensal ya no elige rango de edad (ni en el registro, ni en «Mis datos», ni en el aviso del inicio). La columna se queda en la base, sin uso.
+
+---
+
+## Novedades 6.0 · Supervisor MAMAYS y alta de mamitas con revisión
+
+### Alta de la mamita: cuenta → video → perfil → revisión → aprobación
+1. **Crea su cuenta** (nombre, celular, contraseña).
+2. **Video de bienvenida** dentro de la app (44 s, sin internet). Tiene 6 pasos: tú cocinas, lo publicas, recibes
+   pedidos, MAMAYS ayuda con la entrega, recibes tu parte y haces crecer tu cocina. Lleva música cálida generada en el
+   celular y una voz opcional que lee cada escena. Al terminar aparece **«✨ Comenzar»**.
+3. **«Cuéntanos un poquito de ti, mamita ❤️»**: foto, nombre, fecha de nacimiento (mayor de edad), zona,
+   presentación, Yape/Plin y su cocina.
+4. **🟡 En revisión**: se revisa **una sola vez**. El supervisor puede aprobar, pedir correcciones (con motivo) o
+   suspender.
+5. **🎉 «¡Ya eres parte de MAMAYS!»** → «Publica tu primer platito 🍲».
+
+Hasta ser aprobada, la mamita no aparece en el catálogo, no publica platitos y no recibe pedidos. El servidor hace
+cumplir esto aunque alguien salte la app. **Las mamitas que ya existían quedan activas.**
+
+### Panel del supervisor (`/admin`)
+En el celular tiene barra inferior (Inicio · Mamitas · Pedidos · Pagos · Reportes · Más). En PC tiene barra lateral.
+
+| Sección | Qué hace |
+|---|---|
+| Inicio | Mamitas activas, pedidos y ventas de hoy, deliverys activos, comisión, pendientes, gráficos y «🔔 Requiere tu atención» |
+| Mamitas | Filtros, tarjetas, revisar registro, aprobar / pedir correcciones / suspender, menú, pedidos y desempeño |
+| Platitos | Buscar, destacar ⭐ (aparecen en «Destacados» del inicio), ocultar con motivo, eliminar si no tiene pedidos |
+| Pedidos | Todos los pedidos con estado, detalle completo, historial e incidencias |
+| Delivery | Activos, retrasados, mapa general, zonas de cobertura y tarifas por km |
+| Pagos | Resumen financiero y el reparto de cada venta (platito, comisión, mamita, delivery, total) |
+| Clientes | Buscar, ficha (pedidos, gastado, favoritos, monedas), suspender / reactivar |
+| Monedas | Regla «S/ 1 = N monedas», bono de primera compra, crear/editar/activar recompensas |
+| Reseñas | Reportadas, negativas y ocultas; ocultar o dejar. Nunca se borran solas |
+| Banners | Banners del inicio con vista previa, imagen y destino |
+| Avisos | Notificaciones masivas a clientes, mamitas o todos (con plantillas) |
+| Reportes | Ventas por semana, mamitas y platitos mejor valorados, zonas, y el análisis completo de antes |
+| Configuración | Comisión, tarifas, horario de pedidos, contacto, métodos de pago, zonas, categorías e ingredientes |
+| Historial | Quién hizo cada cambio y cuándo (no se puede borrar) |
+
+Los cambios de dinero o datos sensibles (comisión, tarifas, monedas, premios, suspensiones, avisos masivos,
+eliminar) piden **confirmación** y quedan en el **historial**. El panel de análisis anterior sigue en `/admin/ventas`.
+
+**Base de datos:** ejecuta `supabase/mamays-v6.0.sql` en Supabase → SQL Editor, o el `schema.sql` completo.
+
+## Novedades 5.1 · La cocina de la mamita, más clara
+
+- **Pedidos:** cada tarjeta muestra quién pide y qué platitos; la dirección, quién recibe, el pago y los montos
+  (**Precio · Delivery · Total**) van dentro del botón **«Detallitos del pedido»**. Debajo: Rechazar / Aceptar.
+- **Mis ventas:** Hoy / 7 días / 30 días son botones (el elegido en fucsia con letra blanca) y cambian el resumen
+  «lo que te queda». **Gráfico de barras verticales** de los platos más vendidos, con su foto. Se quitó la lista
+  de pedidos entregados.
+- **Mi desempeño** en 4 botones: **Mi calificación** (barras por cada ollita), **Mis mejores platitos** (barras con
+  foto y tenedores), **Mis caseritos** (podio de los 3 que más compran) y **Lo que opinan de mí** (sazón y platitos).
+- **Ingredientes propios:** si no está en la galería, la mamita lo escribe («kion, sillao») y MAMAYS le pone su
+  ícono (o uno con su inicial). El comensal lo ve igual que los demás. Si el ingrediente trae un alérgeno
+  (sillao → Soya, camarón → Mariscos…), se marca solo y la mamita puede corregirlo.
+- **Formulario del plato:** botones de entrega en fucsia con ícono blanco; «recojo» ahora se llama
+  **«Comer en casa de mamita»** (funciona igual). Los extras llevan su ícono.
+
+## Novedades 5.0 · Fucsia, eventos y delivery automático por distancia
+
+- **Nuevo color MAMAYS fucsia `#D80062`** en toda la app, el logo, los íconos y la pantalla de inicio.
+- **Detalle del plato:** alérgenos en círculos bajo la foto (con aviso si choca con tus alergias), y tres cajitas
+  «Lo que lleva · Lo que te aporta · Lo que dicen» (ingredientes, nutrición y comentarios). Extras con ícono que se
+  sombrean al elegirlos. Ollitas (mamita) y tenedores (plato) más realistas.
+- **Carrito:** cada plato en su tarjeta fucsia con «Lo que lleva»; el **delivery se calcula solo por distancia**
+  (ruta por calles) y el total se actualiza al escribir la dirección. Un solo pago por todo.
+- **Comensal:** rango de edad al registrarse (se ve en su cuenta), cancelar un pedido mientras no se cocine
+  (incluso ya aceptado) y quitar pedidos terminados del historial.
+- **«Comer en casa de mamita»** (antes «comer en el hogar»). La mamita publica su platito sobre una **mesita de madera**.
+- **Eventos** (cumpleaños, reuniones, graduaciones…) en 3 pasos: tipo y personas → eliges a tu mamita y los platitos
+  (mínimo uno por invitado) → fecha, lugar y servicio. La mamita acepta y recién ahí pagas el total con Yape/Plin.
+- **Admin:** tabla de tarifas de delivery por km (Resumen → «Delivery por distancia»).
+
+### ¿Cómo se calcula el delivery?
+La función `delivery` (Supabase → Edge Functions) mide la ruta entre la **zona pública** de la mamita (nunca su casa)
+y la dirección del comensal: GPS si lo compartió, o la dirección escrita convertida a coordenadas.
+
+- **Gratis por defecto:** OpenStreetMap (Nominatim para direcciones + OSRM para rutas).
+- **Opcional, más preciso:** Google Maps. Crea una clave con *Geocoding API* y *Distance Matrix API* y guárdala en
+  Supabase → Edge Functions → Secrets como `GOOGLE_MAPS_API_KEY`. No va en la app.
+- Si ningún servicio responde, se usa la distancia en línea recta × 1,35. Más allá del último tramo: «fuera de zona».
+- El precio queda guardado en una cotización de 30 minutos, y el servidor cobra exactamente ese monto.
+
+**Sobre el «split» del pago:** el comensal paga **una sola vez** (platos + delivery). Hoy ese pago llega a la mamita
+(Yape/Plin o Mercado Pago) y MAMAYS cobra su comisión por plato como siempre. Para repartir el dinero **automáticamente**
+entre mamita, repartidor y MAMAYS en el mismo cobro hace falta **Mercado Pago Marketplace** (split payments), que pide
+una cuenta de vendedor verificada para cada mamita.
+
+## Novedades 4.2 · Código de recuperación por SMS al celular de la mamita
+
+- En «¿Olvidaste tu contraseña?» la mamita escribe su **celular** y le llega un **código por SMS**; con él **elige ella misma** su nueva contraseña (el administrador nunca la conoce).
+- Supabase envía el SMS con el proveedor que configures en **Authentication → Sign In / Providers → Phone** (por ejemplo Twilio).
+- El celular de cada mamita se copia a su cuenta de Auth (`auth.users.phone`) con el trigger `trg_celular_auth` (sección v4.2 de `schema.sql`).
+- Si todavía no hay proveedor de SMS, la app usa lo anterior: código a su correo (si se registró con correo) o ayuda por WhatsApp.
+- **Registro de mamita con Gmail opcional** («Tu Gmail (para recuperar tu contraseña)»): igual entra con su celular, y el código de recuperación le llega gratis a su Gmail.
+- Índice `mamita_celular_unico`: una sola cuenta de mamita por celular.
+
+## Novedades 4.1 · Todas las mamás entran con su celular
+
+Las mamás que se registraron **con su correo** (antes de que existiera el ingreso por celular) ahora también entran escribiendo **su celular** y su contraseña, y siguen **recuperando su contraseña con el código que llega a su correo**.
+
+- Nueva Edge Function **`mamita-celular`** (`supabase/functions/mamita-celular`): busca la cuenta por el celular en el servidor y nunca muestra el correo completo (solo una pista: `c••••@gmail.com`).
+- Nueva función SQL `mamita_por_celular` (solo la puede usar el servidor, `service_role`).
+- Mamás con cuenta solo de celular: siguen recibiendo ayuda por WhatsApp («Ayudar a entrar» en el panel del administrador).
+
+## Novedades 4.0 · MAMAYS rediseñada: «El toque de casa fuera de casa»
+
+**Mismo coral, nueva cara.** Toda la app usa fondo coral arriba + tarjetas blancas, botones grandes en 3 niveles (coral, coral claro y blanco con borde coral) y chips en vez de listas.
+
+**Comensal**
+- Inicio: saludo cálido, buscador «Busca tu platillo favorito...», banner con foto de comida casera y vapor, categorías, filtros como chips (Zona ▾, Mamita ▾, Valoración ▾, Cerca de mí, Mis favoritos) y **«Pide otra vez»**.
+- Platito: foto grande sobre fondo coral, «Preparado por Mamita …», **ingredientes con íconos** (🍚 🥔 🍗 🥕…), **«Lo que aporta este platito»** (💪 24 g · 🌿 6 g…) y la guía «Conoce lo que lleva tu platito».
+- **Hablar con la mamita**: chat con burbujas, en tiempo real, también desde la **ollita asistente** (esquina inferior derecha) antes de pagar.
+- «Mis favoritos ❤️» (platitos y mamitas), perfil con tarjetas, dirección como tarjeta, alergias en coral claro con check, «Tus monedas» con progreso por recompensa, seguimiento **Confirmado → En cocina → En camino → Entregado** y pantalla «¡Pedido realizado!».
+- Las mamitas se valoran siempre con **ollitas** 🫕 (tenedores solo para platos y comensales).
+
+**Mamita**
+- Inicio: «Hola, mamita … ❤️», tarjeta **«Tu cocina hoy»**, banner para publicar y 6 botones grandes (publicar, pedidos, ventas, desempeño, monedas, perfil). Barra: Inicio · Pedidos · Ventas · Mi perfil.
+- **«Publica tu platito»** por pasos: foto, nombre y precio (ves al instante «MAMAYS S/ 3 · para ti S/ 12»), **¿Qué lleva tu platito?** con íconos, información nutricional, disponibilidad.
+- **Mis ventas transparente**: Ventas · MAMAYS · Para ti, y en cada pedido «Venta / Comisión / Tu ingreso».
+- Perfil por pestañas: Mi perfil · Desempeño (ollitas y «Lo que dicen de ti») · Mi casa (normas).
+- **Cumpleaños**: al registrarse se pide la fecha («Queremos celebrar contigo ❤️»); en su día recibe saludo y **20 monedas** (una vez al año).
+
+**Base de datos (Supabase, ya aplicada):** `dishes.ingredient_icons`, `dishes.nutrition`, `profiles.birth_date`, tabla `mensajes` (RLS: solo el comensal y la mamita de esa charla), funciones `mis_conversaciones`, `marcar_leidos`, `regalo_cumpleanos`.
+
+**Pagos:** el comensal paga **una sola vez** el total. Con Yape/Plin/efectivo le paga directo a la mamita y la comisión fija (S/ 3 por plato) queda registrada para MAMAYS; nunca se le pide al comensal hacer dos transferencias. Para que el dinero se reparta solo (split automático) hace falta el modo *marketplace* de Mercado Pago, que requiere que cada mamita conecte su cuenta.
+
+## Novedades 3.5 · diseño nuevo, pestaña «Mejores» y olla real
+
+- **Inicio del comensal rediseñado** (mismos colores): cabecera coral con tu zona, saludo y buscador; banner «Menú del día»; categorías en burbujas con íconos del mismo estilo; tarjetas de plato con foto grande, insignias (Quedan N, Delivery gratis, Tu alergia…) y un solo tenedor con la nota.
+- **Pestaña «Mejores»** en la barra de abajo: podio de las 3 mamitas con más ollitas y lista de platitos mejor calificados. Ya no se repite en «Mi perfil».
+- **Portada con olla de barro real** (foto) con caldo que hierve, burbujas y vapor animados.
+- **Recuperar contraseña:** si escribes la misma contraseña que ya tenías, Supabase responde «same_password»; ahora la app lo acepta y te deja entrar. Si pides el código dos veces seguidas, verás «espera N segundos» (Supabase permite 1 cada 60 s). Si en Supabase activaste «Requisitos de contraseña», la nueva debe tener minúscula, mayúscula y número.
+
+## Novedades 3.4 · todo queda registrado (también la cuenta)
+
+- **SMTP propio configurado** (Gmail del equipo): el código para recuperar la contraseña llega a cualquier correo. `config.js → recuperarPorCorreo: true`.
+- **Nuevas interacciones guardadas** en `public.interactions` (Supabase → Table Editor): `inicio_sesion`, `recuperacion_pedida`, `clave_cambiada` (con `detalle.por` = `la_misma_persona` o `administrador`), `correo_confirmado` y `clave_restablecida` (la hace el admin). Nunca se guarda la contraseña ni el código.
+
 ## Novedades 3.3 · el admin ayuda a entrar
 
 - **Panel del administrador → «Ayudar a entrar (olvidó su contraseña)»:** escribe el celular de la mamá (o el correo del comensal) y una contraseña nueva; la cuenta queda lista y confirmada. No depende del correo.
