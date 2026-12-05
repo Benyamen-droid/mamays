@@ -510,7 +510,7 @@ export function DishDetail() {
         )}
 
         <div className="mt-4 grid grid-cols-3 gap-2">
-          {[['Categoría', d.category], ['Conservación', d.conservation || (d.tags.filter((t) => /recalentar|fresco/i.test(t)).join(' · ') || 'No declarada')], ['Entrega', modos + (d.delivery_mode !== 'recojo' && d.delivery_cost != null ? ` · delivery ${soles(d.delivery_cost)}` : '')]].map(([k, v]) => (
+          {[['Categoría', d.category], ['Conservación', d.conservation || (d.tags.filter((t) => /recalentar|fresco/i.test(t)).join(' · ') || 'No declarada')], ['Entrega', modos + (d.delivery_mode !== 'recojo' ? ' · delivery con Nodo o DeliBoy (se paga aparte)' : '')]].map(([k, v]) => (
             <div key={k} className="rounded-2xl border border-borde bg-white p-3"><div className="text-[11px] text-gris">{k}</div><div className="mt-0.5 text-[13px] font-semibold leading-snug">{v}</div></div>
           ))}
         </div>

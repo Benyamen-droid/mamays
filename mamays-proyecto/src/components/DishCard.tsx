@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import type React from 'react'
-import { Bike, ChevronRight, Clock3, Footprints, Home, MapPin, Minus, Plus, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Clock3, Footprints, Home, MapPin, Minus, Plus, TriangleAlert } from 'lucide-react'
 import type { DishView } from '../lib/types'
 import { horarioCorto, soles } from '../lib/format'
 import { horarioPreset } from '../lib/constants'
@@ -51,7 +51,7 @@ export function DishCard({ d, fav, onFav, userAllergies = [], distancia, enCarri
             {ultima && <Insignia naranja>Última porción</Insignia>}
             {!agotado && !ultima && d.available <= 3 && <Insignia>Quedan {d.available}</Insignia>}
             {d.dine_in && <Insignia><Home size={11} /> Comer en casa</Insignia>}
-            {d.delivery_mode !== 'recojo' && d.delivery_cost === 0 && <Insignia><Bike size={11} /> Delivery gratis</Insignia>}
+            {/* v7: el delivery lo cobra el aliado (Nodo/DeliBoy) aparte: ya no hay «Delivery gratis» */}
           </span>
         </Link>
         <Corazon on={fav} onToggle={onFav} label={fav ? 'Quitar de favoritos' : 'Agregar a favoritos'} className="absolute right-2 top-2 h-9 w-9" />
@@ -67,9 +67,6 @@ export function DishCard({ d, fav, onFav, userAllergies = [], distancia, enCarri
             <span className="inline-flex items-center gap-1 text-gris" title="Horario de entrega" aria-label={`Horario de entrega ${horarioCorto(d.available_from, d.available_to)}`}>
               <Clock3 size={12} /> {horarioPreset(d.available_from, d.available_to)?.id === 'tarde' ? 'Toda la tarde · ' : ''}{horarioCorto(d.available_from, d.available_to)}
             </span>
-          )}
-          {d.delivery_mode !== 'recojo' && d.delivery_cost != null && d.delivery_cost > 0 && (
-            <span className="inline-flex items-center gap-1 whitespace-nowrap"><Bike size={12} className="text-guinda" /> {soles(d.delivery_cost)}</span>
           )}
           {distancia && (
             <span className="inline-flex items-center gap-1 whitespace-nowrap" data-testid="distancia-card">
