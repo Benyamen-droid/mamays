@@ -144,7 +144,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               {toasts.map((t) => (
                 <div key={t.id} role="status"
                   className={`rise pointer-events-auto max-w-[440px] w-full rounded-2xl px-4 py-3 text-sm font-semibold shadow-lg ${
-                    t.kind === 'error' ? 'bg-[#8f1f1f] text-white' : t.kind === 'info' ? 'bg-cafe text-white' : 'bg-guinda text-white'}`}>
+                    t.kind === 'error' ? 'bg-[#8f1f1f] text-white' : t.kind === 'info' ? 'bg-[#3A3436] text-white' : 'bg-guinda text-white'}`}>
                   {t.msg}
                 </div>
               ))}

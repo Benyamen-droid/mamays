@@ -35,7 +35,7 @@ fs.writeFileSync(path.join(anydpi, 'ic_launcher_round.xml'), adaptive)
 const values = path.join(resDst, 'values')
 fs.mkdirSync(values, { recursive: true })
 fs.writeFileSync(path.join(values, 'ic_launcher_background.xml'),
-  `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FE504F</color>\n</resources>\n`)
+  `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#D80062</color>\n</resources>\n`)
 
 // 2) Nombre visible de la app
 const strings = path.join(values, 'strings.xml')
@@ -62,7 +62,7 @@ if (!g.includes('// MAMAYS-FIRMA')) {
     }`)
   // Versión automática: cada compilación de GitHub sube el número (APK #5 → versión 2.9.5)
   g = g.replace(/versionCode\s+\d+/, 'versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")')
-  g = g.replace(/versionName\s+"[^"]*"/, 'versionName "3.3." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")')
+  g = g.replace(/versionName\s+"[^"]*"/, 'versionName "7.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")')
   fs.writeFileSync(gradle, g)
 }
 
@@ -71,7 +71,7 @@ const styles = path.join(root, 'android', 'app', 'src', 'main', 'res', 'values',
 let st = fs.readFileSync(styles, 'utf8')
 if (!st.includes('windowSplashScreenBackground')) {
   st = st.replace('<item name="android:background">@drawable/splash</item>', `<item name="android:background">@drawable/splash</item>
-        <item name="windowSplashScreenBackground">#FE504F</item>
+        <item name="windowSplashScreenBackground">#D80062</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>`)
   fs.writeFileSync(styles, st)
 }

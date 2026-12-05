@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CalendarDays, ChevronRight, Clock, Heart, ReceiptText, ShieldAlert, Sparkles, Star, Store, Utensils, Wallet } from 'lucide-react'
+import { CalendarDays, Clock, Heart, ReceiptText, ShieldAlert, Sparkles, Star, Store, Utensils, Wallet } from 'lucide-react'
 import { api } from '../../data'
 import type { DishView, MisMonedas, Order, Profile } from '../../lib/types'
 import { ACTIVE_STATUSES, PAYMENT_LABEL } from '../../lib/constants'
-import { fechaHora, primerNombre, soles } from '../../lib/format'
+import { primerNombre, soles } from '../../lib/format'
 import { DishPhoto, Loading } from '../../components/ui'
 
 /* ---------- cálculo (puro): perfil del comensal a partir de sus pedidos ---------- */
@@ -164,25 +164,6 @@ export function PerfilResumen({ profile }: { profile: Profile }) {
         )}
       </section>
 
-      <section className="rounded-[20px] border border-borde bg-white p-4" aria-label="Historial de compras">
-        <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-2 font-bold"><ReceiptText size={16} className="text-guinda" /> Historial de compras</h3>
-          <Link to="/comensal/pedidos" className="text-xs font-bold text-guinda">Ver todo</Link>
-        </div>
-        {r.ultimos.length === 0 ? <p className="mt-1 text-sm text-gris">Aún no tienes compras.</p> : (
-          <ul className="mt-1 divide-y divide-borde">
-            {r.ultimos.map((o) => (
-              <li key={o.id}>
-                <Link to={`/comensal/pedidos/${o.id}`} className="flex items-center gap-3 py-2.5 text-sm">
-                  <span className="flex-1"><b>{o.items.map((i) => i.dish_name).join(', ') || 'Pedido'}</b>
-                    <span className="block text-[12px] text-gris">{o.mamita_name} · {fechaHora(o.created_at)}</span></span>
-                  <b className="whitespace-nowrap">{soles(o.total)}</b><ChevronRight size={16} className="text-gris" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </div>
   )
 }

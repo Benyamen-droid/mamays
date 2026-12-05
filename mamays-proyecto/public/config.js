@@ -20,6 +20,9 @@ window.MAMAYS_CONFIG = {
   // (TEST-... para pruebas, APP_USR-... para cobrar de verdad).
   // El "Access Token" NO va aquí: va como secreto MP_ACCESS_TOKEN en Supabase.
   // Si lo dejas vacío (y hay Supabase), se ofrece "Yape a la mamita con constancia" y efectivo.
+  // ¿Recuperar contraseña por correo? Solo pon true cuando configures un servidor de correo propio (SMTP) en Supabase.
+  // Con false, la app le pide a la persona escribir al WhatsApp de MAMAYS y el admin le pone una clave nueva.
+  recuperarPorCorreo: true,
   // Dirección de la web publicada (ej. https://mamays-puno.netlify.app). El enlace «restablecer contraseña»
   // del correo lleva aquí. Vacío = usa la «Site URL» de Supabase. (El CÓDIGO del correo funciona siempre.)
   webUrl: '',

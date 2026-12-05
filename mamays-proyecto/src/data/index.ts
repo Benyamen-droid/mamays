@@ -3,7 +3,7 @@ import { LocalApi } from './localApi'
 import { SupabaseApi } from './supabaseApi'
 
 declare global {
-  interface Window { MAMAYS_CONFIG?: { supabaseUrl?: string; supabaseAnonKey?: string; mercadoPagoPublicKey?: string; correoMamas?: string; webUrl?: string } }
+  interface Window { MAMAYS_CONFIG?: { supabaseUrl?: string; supabaseAnonKey?: string; mercadoPagoPublicKey?: string; correoMamas?: string; webUrl?: string; recuperarPorCorreo?: boolean } }
 }
 
 // ¿Se abrió la app desde el enlace «restablecer contraseña» del correo? (se mira antes de que Supabase limpie la dirección)

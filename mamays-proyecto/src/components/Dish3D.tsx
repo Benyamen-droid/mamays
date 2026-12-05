@@ -7,6 +7,7 @@ import { respaldoRemoto } from '../data/realPhotos'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { Pause, Play, RotateCcw, X } from 'lucide-react'
 import { dishFallbackArt } from './ui'
 
@@ -29,33 +30,69 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   })
 }
 
-/** Recorte cuadrado centrado de la foto + mapa de relieve (gris difuminado) */
-function buildTextures(img: HTMLImageElement) {
-  const S = 1024
-  const c = document.createElement('canvas'); c.width = c.height = S
-  const g = c.getContext('2d')!
+/** Enfoque (máscara de desenfoque): devuelve nitidez a la foto ampliada para la textura */
+function enfocar(g: CanvasRenderingContext2D, S: number, fuerza = 0.55) {
+  const img = g.getImageData(0, 0, S, S)
+  const src = img.data, out = new Uint8ClampedArray(src.length)
+  const w = S * 4
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = y * w + x * 4
+      for (let c = 0; c < 3; c++) {
+        const v = src[i + c]
+        const n = y > 0 ? src[i - w + c] : v, s2 = y < S - 1 ? src[i + w + c] : v
+        const o = x > 0 ? src[i - 4 + c] : v, e = x < S - 1 ? src[i + 4 + c] : v
+        out[i + c] = v + fuerza * (4 * v - n - s2 - o - e)
+      }
+      out[i + 3] = 255
+    }
+  }
+  img.data.set(out)
+  g.putImageData(img, 0, 0)
+}
+
+/** Textura nítida de la foto (recorte cuadrado, alta resolución y enfocada) + relieve suave de la comida */
+function buildTextures(img: HTMLImageElement, maxTex: number, maxAniso: number) {
   const iw = img.naturalWidth || 800, ih = img.naturalHeight || 600
   const side = Math.min(iw, ih)
+  // tan grande como la foto lo permita (sin pasar del límite del celular)
+  const S = Math.min(maxTex, 2048, Math.max(1024, 2 ** Math.ceil(Math.log2(side))))
+  const c = document.createElement('canvas'); c.width = c.height = S
+  const g = c.getContext('2d', { willReadFrequently: true })!
+  g.imageSmoothingEnabled = true
+  g.imageSmoothingQuality = 'high'
+  g.filter = 'saturate(1.08) contrast(1.04)'
   g.drawImage(img, (iw - side) / 2, (ih - side) / 2, side, side, 0, 0, S, S)
+  g.filter = 'none'
+  try { enfocar(g, S, side < S ? 0.6 : 0.35) } catch { /* sin permiso para leer píxeles: queda sin enfocar */ }
   const color = new THREE.CanvasTexture(c)
   color.colorSpace = THREE.SRGBColorSpace
-  color.anisotropy = 4
+  color.anisotropy = maxAniso
+  color.minFilter = THREE.LinearMipmapLinearFilter
+  color.magFilter = THREE.LinearFilter
+  color.generateMipmaps = true
 
-  const h = document.createElement('canvas'); h.width = h.height = 256
+  // relieve: un montículo suave (la porción servida) + un poquito del detalle de la foto
+  const H = 512
+  const h = document.createElement('canvas'); h.width = h.height = H
   const hg = h.getContext('2d')!
-  hg.filter = 'grayscale(1) blur(3px) contrast(1.15)'
-  hg.drawImage(c, 0, 0, 256, 256)
-  // borde más bajo: la comida "se asienta" en el plato
-  const fade = hg.createRadialGradient(128, 128, 30, 128, 128, 104)
-  fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(0.7, 'rgba(0,0,0,0.45)'); fade.addColorStop(1, 'rgba(0,0,0,1)')
-  hg.filter = 'none'; hg.fillStyle = fade; hg.fillRect(0, 0, 256, 256)
+  const domo = hg.createRadialGradient(H / 2, H / 2, 0, H / 2, H / 2, H * 0.47)
+  domo.addColorStop(0, '#d8d8d8'); domo.addColorStop(0.55, '#a8a8a8'); domo.addColorStop(0.85, '#505050'); domo.addColorStop(1, '#000')
+  hg.fillStyle = domo; hg.fillRect(0, 0, H, H)
+  hg.globalAlpha = 0.28
+  hg.filter = 'grayscale(1) blur(2px)'
+  hg.drawImage(c, 0, 0, H, H)
+  hg.globalAlpha = 1; hg.filter = 'none'
+  const fade = hg.createRadialGradient(H / 2, H / 2, H * 0.36, H / 2, H / 2, H * 0.48)
+  fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, 'rgba(0,0,0,1)')
+  hg.fillStyle = fade; hg.fillRect(0, 0, H, H)
   const height = new THREE.CanvasTexture(h)
 
-  const a = document.createElement('canvas'); a.width = a.height = 256
+  const a = document.createElement('canvas'); a.width = a.height = 512
   const ag = a.getContext('2d')!
-  const grad = ag.createRadialGradient(128, 128, 104, 128, 128, 124)
+  const grad = ag.createRadialGradient(256, 256, 214, 256, 256, 246)
   grad.addColorStop(0, '#fff'); grad.addColorStop(1, '#000')
-  ag.fillStyle = grad; ag.fillRect(0, 0, 256, 256)
+  ag.fillStyle = grad; ag.fillRect(0, 0, 512, 512)
   const alpha = new THREE.CanvasTexture(a)
   return { color, height, alpha }
 }
@@ -75,8 +112,11 @@ export function Dish3DViewer({ src, name, onClose }: { src?: string; name: strin
     if (!webglOk()) { setStatus('nogl'); return }
     const el = mount.current!
     const W = () => el.clientWidth, H = () => el.clientHeight
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
+    // a la resolución real de la pantalla (hasta 3×) para que se vea nítido
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3))
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMappingExposure = 0.95
     renderer.setSize(W(), H())
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -84,21 +124,27 @@ export function Dish3DViewer({ src, name, onClose }: { src?: string; name: strin
     el.appendChild(renderer.domElement)
 
     const scene = new THREE.Scene()
+    // luz de ambiente real (reflejos suaves en la cerámica y en la salsa)
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    const ambiente = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    scene.environment = ambiente
+    scene.environmentIntensity = 0.55
     const camera = new THREE.PerspectiveCamera(38, W() / H(), 0.1, 50)
-    const dir = new THREE.Vector3(0, 2.6, 3.1).normalize()
+    const dir = new THREE.Vector3(0, 2.3, 3.2).normalize()
     // distancia para que el plato (radio ~1.45) entre completo, también en pantallas verticales
     const encuadre = () => {
       const v = THREE.MathUtils.degToRad(camera.fov) / 2
       const h = Math.atan(Math.tan(v) * camera.aspect)
-      return Math.min(8.5, Math.max(3.4, 1.42 / Math.sin(Math.min(v, h))))
+      return Math.min(8.5, Math.max(2.9, 1.3 / Math.sin(Math.min(v, h))))
     }
     camera.position.copy(dir).multiplyScalar(encuadre())
 
-    scene.add(new THREE.HemisphereLight(0xfff6ee, 0x3a2a2e, 1.1))
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2)
+    scene.add(new THREE.HemisphereLight(0xfff6ee, 0x3a2a2e, 0.7))
+    const sun = new THREE.DirectionalLight(0xffffff, 2.4)
     sun.position.set(2.5, 4, 2)
     sun.castShadow = true
-    sun.shadow.mapSize.set(1024, 1024)
+    sun.shadow.mapSize.set(2048, 2048)
+    sun.shadow.bias = -0.0004
     sun.shadow.camera.left = -2; sun.shadow.camera.right = 2; sun.shadow.camera.top = 2; sun.shadow.camera.bottom = -2
     scene.add(sun)
     const rim = new THREE.DirectionalLight(0xffc9d6, 0.8); rim.position.set(-3, 1.5, -2); scene.add(rim)
@@ -112,8 +158,8 @@ export function Dish3DViewer({ src, name, onClose }: { src?: string; name: strin
     const profile = [
       [0, 0], [0.86, 0], [0.92, 0.03], [0.98, 0.09], [1.18, 0.16], [1.3, 0.2], [1.33, 0.23], [1.3, 0.25], [1.17, 0.205], [0.97, 0.14], [0.9, 0.07], [0.8, 0.055], [0, 0.055],
     ].map(([x, y]) => new THREE.Vector2(x, y))
-    const plate = new THREE.Mesh(new THREE.LatheGeometry(profile, 128),
-      new THREE.MeshPhysicalMaterial({ color: 0xfbf7f2, roughness: 0.28, clearcoat: 0.9, clearcoatRoughness: 0.18, side: THREE.DoubleSide }))
+    const plate = new THREE.Mesh(new THREE.LatheGeometry(profile, 192),
+      new THREE.MeshPhysicalMaterial({ color: 0xfbf7f2, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.12, side: THREE.DoubleSide, envMapIntensity: 0.9 }))
     plate.castShadow = true; plate.receiveShadow = true
     scene.add(plate)
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.008, 8, 160), new THREE.MeshStandardMaterial({ color: 0xfe504f, roughness: 0.4 }))
@@ -129,12 +175,12 @@ export function Dish3DViewer({ src, name, onClose }: { src?: string; name: strin
       try { img = await loadImage(src || dishFallbackArt(name)) } catch {
         try { if (!remota) throw 0; img = await loadImage(remota) } catch { img = await loadImage(dishFallbackArt(name)) }
       }
-      const { color, height, alpha } = buildTextures(img)
-      // malla subdividida para que el relieve tenga detalle; el borde circular lo da el alphaMap
-      const plane = new THREE.PlaneGeometry(1.76, 1.76, 220, 220)
-      const mat = new THREE.MeshStandardMaterial({
-        map: color, displacementMap: height, displacementScale: 0.2, displacementBias: -0.01,
-        alphaMap: alpha, alphaTest: 0.5, roughness: 0.62, metalness: 0,
+      const { color, height, alpha } = buildTextures(img, renderer.capabilities.maxTextureSize, renderer.capabilities.getMaxAnisotropy())
+      // malla muy subdividida: la porción sale en volumen real (montículo) sin deformar la foto
+      const plane = new THREE.PlaneGeometry(1.76, 1.76, 256, 256)
+      const mat = new THREE.MeshPhysicalMaterial({
+        map: color, displacementMap: height, displacementScale: 0.24, displacementBias: -0.015,
+        alphaMap: alpha, alphaTest: 0.5, roughness: 0.48, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.45, envMapIntensity: 0.7,
       })
       food = new THREE.Mesh(plane, mat)
       food.rotation.x = -Math.PI / 2
@@ -149,7 +195,8 @@ export function Dish3DViewer({ src, name, onClose }: { src?: string; name: strin
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
     controls.enablePan = false
-    controls.minDistance = 2.2; controls.maxDistance = 9
+    controls.minDistance = 1.5; controls.maxDistance = 9
+    controls.zoomSpeed = 0.9; controls.rotateSpeed = 0.8
     controls.maxPolarAngle = Math.PI * 0.47
     controls.autoRotate = true; controls.autoRotateSpeed = 1.6
     controls.target.set(0, 0.1, 0)
@@ -166,6 +213,7 @@ export function Dish3DViewer({ src, name, onClose }: { src?: string; name: strin
       cancelAnimationFrame(raf); ro.disconnect(); controls.dispose()
       disposables.forEach((d) => d.dispose())
       scene.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); const mm = m.material as THREE.Material | undefined; mm?.dispose?.() })
+      ambiente.dispose(); pmrem.dispose()
       renderer.dispose(); renderer.domElement.remove()
     }
   }, [src, name])

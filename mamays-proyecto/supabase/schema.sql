@@ -52,6 +52,10 @@ end $$;
 alter table public.profiles add column if not exists house_rules text[] not null default '{}';
 alter table public.profiles add column if not exists plin_name  text not null default '';
 alter table public.profiles add column if not exists plin_phone text not null default '';
+-- v4.0: cumpleaños (para saludar y regalar monedas en su día)
+alter table public.profiles add column if not exists birth_date date;
+alter table public.profiles drop constraint if exists birth_date_valida;
+alter table public.profiles add constraint birth_date_valida check (birth_date is null or birth_date between date '1920-01-01' and date '2015-12-31');
 create or replace function public.normas_validas(r text[])
 returns boolean language sql immutable as $$
   select coalesce(array_length(r, 1), 0) <= 12
@@ -197,6 +201,21 @@ language sql immutable as $$
 $$;
 alter table public.dishes add column if not exists extras  jsonb   not null default '[]'::jsonb;
 alter table public.dishes add column if not exists dine_in boolean not null default false;  -- recibe comensales en su hogar
+-- v4.0: ingredientes con íconos (arroz, papa, pollo…) y lo que aporta el platito (gramos por porción)
+alter table public.dishes add column if not exists ingredient_icons text[] not null default '{}';
+alter table public.dishes add column if not exists nutrition jsonb not null default '{}'::jsonb;
+create or replace function public.nutricion_valida(n jsonb) returns boolean
+language sql immutable set search_path = public as $$
+  select jsonb_typeof(n) = 'object' and coalesce(bool_and(
+           (k in ('proteinas','carbohidratos','fibra','grasas','calorias') and jsonb_typeof(v) = 'number' and (v #>> '{}')::numeric between 0 and 2000)
+           or (k in ('vitaminas','minerales') and jsonb_typeof(v) = 'boolean')
+         ), true)
+  from jsonb_each(case when jsonb_typeof(n) = 'object' then n else '{}'::jsonb end) as e(k, v)
+$$;
+alter table public.dishes drop constraint if exists nutricion_valida;
+alter table public.dishes add constraint nutricion_valida check (public.nutricion_valida(nutrition));
+alter table public.dishes drop constraint if exists iconos_validos;
+alter table public.dishes add constraint iconos_validos check (cardinality(ingredient_icons) <= 24);
 alter table public.dishes drop constraint if exists extras_validos;
 alter table public.dishes add constraint extras_validos check (public.extras_validos(extras));
 
@@ -574,6 +593,7 @@ declare
   v_group    uuid := nullif(current_setting('mamays.grupo', true), '')::uuid;  -- solo lo pone place_orders
   v_cup      public.redemptions%rowtype;
   v_desc     numeric := 0;
+  v_q        record;      -- v5.0: delivery por distancia
 begin
   if v_uid is null then raise exception 'NO_AUTENTICADO'; end if;
   select * into v_me from public.profiles where id = v_uid;
@@ -669,6 +689,17 @@ begin
     if v_mode = 'delivery' then v_deliv := greatest(v_deliv, coalesce(v_dish.delivery_cost, 0)); end if;
   end loop;
 
+  -- v5.0: DELIVERY AUTOMÁTICO por distancia (tabla de tarifas de MAMAYS). Si hay ubicación de entrega,
+  -- manda la distancia (cotización de la ruta real o, si no hay, cálculo del servidor); si no, el costo del plato.
+  if v_mode = 'delivery' then
+    select * into v_q from public.costo_delivery_pedido(v_mamita.id, v_dlat, v_dlng, nullif(p->>'cotizacion','')::uuid);
+    if v_q.fuera then raise exception 'FUERA_DE_ZONA'; end if;
+    if v_q.costo is not null then
+      v_deliv := v_q.costo;
+      update public.orders set delivery_km = v_q.km where id = v_order;
+    end if;
+  end if;
+
   -- Cupón de monedas Mamays (descuento o delivery gratis)
   if nullif(p->>'coupon','') is not null then
     select * into v_cup from public.redemptions where id = (p->>'coupon')::uuid and user_id = v_uid for update;
@@ -721,7 +752,7 @@ begin
   perform set_config('mamays.grupo', coalesce(v_gid::text, ''), true);
   for v_g in select * from jsonb_array_elements(v_groups) loop
     v_id := public.place_order((p - 'groups' - 'coupon')
-              || jsonb_build_object('mamita_id', v_g->'mamita_id', 'items', v_g->'items')
+              || jsonb_build_object('mamita_id', v_g->'mamita_id', 'items', v_g->'items', 'cotizacion', v_g->'cotizacion')
               || case when v_i = 0 and nullif(p->>'coupon','') is not null then jsonb_build_object('coupon', p->'coupon') else '{}'::jsonb end);
     v_ids := v_ids || to_jsonb(v_id::text);
     v_i := v_i + 1;
@@ -758,6 +789,20 @@ begin
 end $$;
 
 -- Cambios de estado: la mamita avanza/rechaza; el comensal puede cancelar antes de que lo acepten
+-- Horario de entrega elegido por la mamita en los platitos del pedido, en texto: " (11:30 a. m. – 3:00 p. m.)"
+create or replace function public.hora_es(p text) returns text
+language sql immutable set search_path = public as $$
+  select case when p !~ '^\d{1,2}:\d{2}$' then '' else
+    (case when split_part(p, ':', 1)::int % 12 = 0 then 12 else split_part(p, ':', 1)::int % 12 end)::text || ':' || split_part(p, ':', 2)
+    || case when split_part(p, ':', 1)::int >= 12 then ' p. m.' else ' a. m.' end end;
+$$;
+create or replace function public.ventana_entrega_pedido(p_order uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce((select ' (' || public.hora_es(min(d.available_from)) || ' – ' || public.hora_es(max(d.available_to)) || ')'
+    from public.order_items i join public.dishes d on d.id = i.dish_id where i.order_id = p_order having count(*) > 0), '');
+$$;
+revoke all on function public.ventana_entrega_pedido(uuid) from public, anon, authenticated;
+
 create or replace function public.set_order_status(p_order uuid, p_status text, p_reason text default '')
 returns void language plpgsql security definer set search_path = public as $$
 declare
@@ -776,7 +821,8 @@ begin
        or (v.status = 'listo' and v.mode <> 'delivery' and p_status = 'entregado')
        or (v.status = 'en_camino' and p_status = 'entregado');
   elsif v.comensal_id = auth.uid() then
-    ok := v.status in ('reservado','enviado') and p_status = 'cancelado';
+    -- v5.0: el comensal puede cancelar mientras la mamita aún no empezó a cocinar
+    ok := v.status in ('reservado','enviado','aceptado') and p_status = 'cancelado';
   end if;
 
   if not ok then raise exception 'TRANSICION_NO_PERMITIDA'; end if;
@@ -805,7 +851,7 @@ begin
     when 'listo'      then case when v.mode = 'en_casa' then '¡Tu mesa está lista! La mamita te espera.'
                                 when v.mode = 'delivery' then 'Tu pedido está listo y en un ratito sale hacia tu dirección 🛵'
                                 else 'Tu pedido está listo para recojo.' end
-    when 'en_camino'  then 'Tu almuerzo de ' || v.mamita_name || ' ya salió. Llegará entre 12:30 y 1:30 p. m.'
+    when 'en_camino'  then 'Tu pedido de ' || v.mamita_name || ' ya salió. Llega dentro de su horario de entrega' || public.ventana_entrega_pedido(p_order) || '.'
     when 'entregado'  then '¡Buen provecho! Cuéntanos qué tal estuvo.'
     when 'rechazado'  then 'La mamita no pudo aceptar tu pedido. ' || coalesce(p_reason,'')
     else null end;
@@ -827,8 +873,9 @@ begin
   end if;
 
   if p_status = 'cancelado' then
-    if v.status = 'enviado' then
-      perform public.notify(v.mamita_id, 'Pedido cancelado', v.comensal_name || ' canceló el pedido ' || v.code || '.', p_order);
+    if v.status in ('enviado','aceptado') then
+      perform public.notify(v.mamita_id, 'Pedido cancelado', v.comensal_name || ' canceló el pedido ' || v.code || '.'
+        || case when v.status = 'aceptado' then ' Aún no lo empezabas a cocinar. Si ya te pagó, devuélvele el pago, por favor.' else '' end, p_order);
     end if;
   elsif v_msg is not null then
     perform public.notify(v.comensal_id,
@@ -1534,7 +1581,7 @@ end $$;
 create or replace function public.confirmar_cuenta_celular()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if new.email ~* '^mamays2005\+cel9[0-9]{8}@gmail\.com$' and coalesce(new.raw_user_meta_data->>'role', '') = 'mamita' then
+  if new.email ~* '^(mamayspuno|mamays2005)\+cel9[0-9]{8}@gmail\.com$' and coalesce(new.raw_user_meta_data->>'role', '') = 'mamita' then
     new.email_confirmed_at := coalesce(new.email_confirmed_at, now());
   end if;
   return new;
@@ -1563,7 +1610,7 @@ begin
   else
     v_cel := right(regexp_replace(v_dato, '\D', '', 'g'), 9);
     if v_cel !~ '^9[0-9]{8}$' then raise exception 'DATO_INVALIDO'; end if;
-    select id into v_uid from public.profiles where lower(email) = 'mamays2005+cel' || v_cel || '@gmail.com';
+    select id into v_uid from public.profiles where lower(email) like '%+cel' || v_cel || '@%' limit 1;
     if v_uid is null then
       select count(*) into v_n from public.profiles where phone = v_cel;
       if v_n > 1 then raise exception 'VARIAS_CUENTAS'; end if;
@@ -1576,7 +1623,2033 @@ begin
   where id = v_uid;
   insert into public.interactions(user_id, tipo, ref_id) values (auth.uid(), 'clave_restablecida', v_uid::text);
   select full_name, role, email into r from public.profiles where id = v_uid;
-  return jsonb_build_object('nombre', r.full_name, 'rol', r.role, 'ingresa_con', case when r.email like 'mamays2005+cel%' then 'celular' else r.email end);
+  return jsonb_build_object('nombre', r.full_name, 'rol', r.role, 'ingresa_con', case when r.email like '%+cel%' then 'celular' else r.email end);
 end $$;
 revoke execute on function public.admin_restablecer_clave(text, text) from public, anon;
 grant execute on function public.admin_restablecer_clave(text, text) to authenticated;
+
+-- =====================================================================
+-- v3.4 · También quedan guardadas las interacciones de la CUENTA en public.interactions:
+--   inicio_sesion, recuperacion_pedida (se envió el código al correo), clave_cambiada
+--   (por el código o por el admin) y correo_confirmado. Nunca se guarda la contraseña ni el código.
+--   Si algo fallara al registrar, NO se bloquea el inicio de sesión (exception → null).
+-- =====================================================================
+create or replace function public.log_cuenta()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_quien uuid := auth.uid();
+begin
+  begin
+    if new.last_sign_in_at is distinct from old.last_sign_in_at and new.last_sign_in_at is not null then
+      insert into public.interactions(user_id, tipo, ref_id) values (new.id, 'inicio_sesion', null);
+    end if;
+    if new.recovery_sent_at is distinct from old.recovery_sent_at and new.recovery_sent_at is not null then
+      insert into public.interactions(user_id, tipo, ref_id) values (new.id, 'recuperacion_pedida', null);
+    end if;
+    if new.encrypted_password is distinct from old.encrypted_password then
+      insert into public.interactions(user_id, tipo, ref_id, detalle) values (new.id, 'clave_cambiada', null,
+        jsonb_build_object('por', case when v_quien is not null and v_quien <> new.id then 'administrador' else 'la_misma_persona' end));
+    end if;
+    if new.email_confirmed_at is not null and old.email_confirmed_at is null then
+      insert into public.interactions(user_id, tipo, ref_id) values (new.id, 'correo_confirmado', null);
+    end if;
+  exception when others then null;
+  end;
+  return new;
+end $$;
+revoke execute on function public.log_cuenta() from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'recovery_sent_at') then
+    execute 'drop trigger if exists log_cuenta on auth.users';
+    execute 'create trigger log_cuenta after update on auth.users for each row execute function public.log_cuenta()';
+  end if;
+end $$;
+
+-- =====================================================================
+-- v3.4 · Vista para LEER las interacciones fácil en Table Editor:
+--   nombre de la persona, su rol, qué hizo (en español) y la hora de Perú.
+--   security_invoker + sin permisos para la API: solo se ve desde el panel de Supabase.
+-- =====================================================================
+create or replace view public.interacciones_legibles with (security_invoker = true) as
+select i.id,
+  to_char(i.created_at at time zone 'America/Lima', 'DD/MM/YYYY HH24:MI') as fecha_peru,
+  coalesce(nullif(trim(p.full_name), ''), '(sin nombre)') as persona,
+  case p.role when 'mamita' then 'Mamita' when 'comensal' then 'Comensal' when 'admin' then 'Administrador' else '—' end as rol,
+  case i.tipo
+    when 'abrir_app' then 'Abrió la app'
+    when 'inicio_sesion' then 'Inició sesión'
+    when 'recuperacion_pedida' then 'Pidió código para recuperar su contraseña'
+    when 'clave_cambiada' then 'Cambió su contraseña' || case when i.detalle->>'por' = 'administrador' then ' (la puso el administrador)' else ' (con el código)' end
+    when 'clave_restablecida' then 'Administrador puso una contraseña nueva a otra cuenta'
+    when 'correo_confirmado' then 'Su cuenta quedó confirmada'
+    when 'ver_bienvenida' then 'Vio el video de bienvenida'
+    when 'terminar_guia' then 'Terminó la guía de bienvenida'
+    when 'ver_plato' then 'Vio un plato'
+    when 'ver_mamita' then 'Vio el perfil de una mamita'
+    when 'ver_mapa' then 'Abrió el mapa'
+    when 'ver_ruta' then 'Vio la ruta a una mamita'
+    when 'ver_3d' then 'Vio el plato en 3D'
+    when 'buscar' then 'Buscó un plato'
+    when 'agregar_carrito' then 'Agregó un plato al carrito'
+    when 'quitar_carrito' then 'Quitó un plato del carrito'
+    when 'plato_publicado' then 'Publicó un plato: ' || coalesce(i.detalle->>'nombre', '')
+    when 'plato_pausado' then 'Pausó un plato'
+    when 'plato_activado' then 'Volvió a activar un plato'
+    when 'pedido_creado' then 'Hizo un pedido ' || coalesce(i.detalle->>'codigo', '')
+    when 'comentario' then 'Comentó un plato'
+    when 'calificacion_dish' then 'Calificó un plato'
+    when 'calificacion_mamita' then 'Calificó a una mamita'
+    when 'calificacion_comensal' then 'Calificó a un comensal (tenedores)'
+    when 'favorito_agregado' then 'Guardó un plato en favoritos'
+    when 'favorito_quitado' then 'Quitó un plato de favoritos'
+    when 'canje' then 'Canjeó un premio'
+    when 'pedido_llegada' then 'Avisó que el pedido llegó'
+    else case when i.tipo like 'pedido\_%' then 'Pedido pasó a: ' || replace(substr(i.tipo, 8), '_', ' ') || ' ' || coalesce(i.detalle->>'codigo', '') else i.tipo end
+  end as que_hizo,
+  i.tipo, i.detalle, i.user_id, i.created_at
+from public.interactions i
+left join public.profiles p on p.id = i.user_id;
+revoke all on public.interacciones_legibles from anon, authenticated;
+
+
+-- =====================================================================
+-- v4.0 · Chat comensal ↔ mamita y regalo de cumpleaños
+-- =====================================================================
+create table if not exists public.mensajes (
+  id          uuid primary key default gen_random_uuid(),
+  comensal_id uuid not null references public.profiles(id) on delete cascade,
+  mamita_id   uuid not null references public.profiles(id) on delete cascade,
+  autor_id    uuid not null references public.profiles(id) on delete cascade,
+  dish_id     uuid references public.dishes(id) on delete set null,
+  body        text not null check (length(trim(body)) between 1 and 500),
+  leido       boolean not null default false,
+  created_at  timestamptz not null default now(),
+  constraint autor_participa check (autor_id in (comensal_id, mamita_id)),
+  constraint dos_personas check (comensal_id <> mamita_id)
+);
+create index if not exists mensajes_conv_idx on public.mensajes(comensal_id, mamita_id, created_at);
+alter table public.mensajes enable row level security;
+drop policy if exists mensajes_ver on public.mensajes;
+create policy mensajes_ver on public.mensajes for select to authenticated
+  using (auth.uid() in (comensal_id, mamita_id));
+drop policy if exists mensajes_enviar on public.mensajes;
+create policy mensajes_enviar on public.mensajes for insert to authenticated
+  with check (autor_id = auth.uid() and auth.uid() in (comensal_id, mamita_id) and not leido);
+revoke update, delete on public.mensajes from anon, authenticated;
+grant select, insert on public.mensajes to authenticated;
+
+-- Valida los roles (un comensal habla con una mamita) y avisa a quien recibe
+create or replace function public.mensaje_nuevo() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_para uuid; v_de text;
+begin
+  if (select role from public.profiles where id = new.comensal_id) is distinct from 'comensal'
+     or (select role from public.profiles where id = new.mamita_id) is distinct from 'mamita' then
+    raise exception 'CHAT_INVALIDO';
+  end if;
+  new.body := trim(new.body);
+  new.created_at := now();
+  v_para := case when new.autor_id = new.comensal_id then new.mamita_id else new.comensal_id end;
+  select full_name into v_de from public.profiles where id = new.autor_id;
+  -- un solo aviso mientras haya mensajes sin leer de esa persona
+  if not exists (select 1 from public.mensajes m where m.autor_id = new.autor_id and m.comensal_id = new.comensal_id and m.mamita_id = new.mamita_id and not m.leido) then
+    insert into public.notifications(user_id, title, body, kind)
+    values (v_para, 'Nuevo mensaje de ' || coalesce(v_de, 'MAMAYS'), left(new.body, 120), 'mensaje');
+  end if;
+  return new;
+end $$;
+drop trigger if exists mensaje_nuevo on public.mensajes;
+create trigger mensaje_nuevo before insert on public.mensajes for each row execute function public.mensaje_nuevo();
+
+-- Lista de conversaciones con el nombre de la otra persona (los perfiles son privados)
+create or replace function public.mis_conversaciones()
+returns table (otro_id uuid, otro_nombre text, otro_avatar text, ultimo text, ultimo_at timestamptz, sin_leer int)
+language sql stable security definer set search_path = public as $$
+  with mias as (
+    select case when m.comensal_id = auth.uid() then m.mamita_id else m.comensal_id end as otro, m.*
+    from public.mensajes m where auth.uid() in (m.comensal_id, m.mamita_id)
+  )
+  select o.otro, p.full_name, coalesce(p.avatar_url, ''),
+         (select x.body from mias x where x.otro = o.otro order by x.created_at desc limit 1),
+         max(o.created_at),
+         count(*) filter (where not o.leido and o.autor_id <> auth.uid())::int
+  from mias o join public.profiles p on p.id = o.otro
+  group by o.otro, p.full_name, p.avatar_url
+  order by max(o.created_at) desc
+$$;
+
+create or replace function public.marcar_leidos(p_otro uuid) returns void
+language sql security definer set search_path = public as $$
+  update public.mensajes set leido = true
+  where not leido and autor_id = p_otro and auth.uid() in (comensal_id, mamita_id) and p_otro in (comensal_id, mamita_id)
+$$;
+
+-- Cumpleaños: 20 monedas y un saludo, una vez al año (hora de Perú)
+alter table public.points_ledger drop constraint if exists points_ledger_reason_check;
+alter table public.points_ledger add constraint points_ledger_reason_check
+  check (reason in ('compra','primera_compra','venta','resena','cinco_estrellas','canje','ranking','devolucion','cumpleanos'));
+create unique index if not exists points_unico_cumple on public.points_ledger(user_id, detail) where reason = 'cumpleanos';
+create or replace function public.regalo_cumpleanos() returns boolean
+language plpgsql security definer set search_path = public as $$
+declare v_b date; v_hoy date := public.lima_today(); v_nombre text;
+begin
+  select birth_date, split_part(full_name, ' ', 1) into v_b, v_nombre from public.profiles where id = auth.uid();
+  if v_b is null or to_char(v_b, 'MM-DD') <> to_char(v_hoy, 'MM-DD') then return false; end if;
+  insert into public.points_ledger(user_id, delta, reason, detail) values (auth.uid(), 20, 'cumpleanos', extract(year from v_hoy)::text)
+  on conflict do nothing;
+  if not found then return true; end if;
+  insert into public.notifications(user_id, title, body, kind)
+  values (auth.uid(), '¡Feliz cumpleaños, ' || v_nombre || '! 🎂', 'MAMAYS te regala 20 monedas para celebrar contigo ❤️', 'cumpleanos');
+  return true;
+end $$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['public.mis_conversaciones()', 'public.marcar_leidos(uuid)', 'public.regalo_cumpleanos()'] loop
+    execute format('revoke execute on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+  execute 'revoke execute on function public.mensaje_nuevo() from public, anon, authenticated';
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'mensajes') then
+      execute 'alter publication supabase_realtime add table public.mensajes';
+    end if;
+  end if;
+end $$;
+
+-- =====================================================================
+-- v4.1 · Las mamás que se registraron con CORREO también entran con su CELULAR
+--        (y siguen recuperando su contraseña con el código que llega a su correo).
+--        Solo la Edge Function «mamita-celular» (service_role) puede usar esta búsqueda:
+--        nunca se muestra el correo de nadie en la app.
+-- =====================================================================
+create or replace function public.mamita_por_celular(p_cel text)
+returns table (id uuid, email text)
+language sql stable security definer set search_path = public, auth as $$
+  select p.id, u.email::text
+  from public.profiles p join auth.users u on u.id = p.id
+  where p.role = 'mamita' and p_cel ~ '^9[0-9]{8}$'
+    and (regexp_replace(coalesce(p.phone, ''), '\D', '', 'g') = p_cel or u.email ~* ('\+cel' || p_cel || '@'))
+$$;
+revoke execute on function public.mamita_por_celular(text) from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    execute 'grant execute on function public.mamita_por_celular(text) to service_role';
+  end if;
+end $$;
+
+-- =====================================================================
+-- v4.2 · Recuperar la contraseña con un CÓDIGO POR SMS al celular de la mamita
+--        Supabase envía el SMS (Auth → Sign In / Providers → Phone, con Twilio u otro proveedor).
+--        Para eso, el celular de cada mamita se copia a su cuenta de Auth (auth.users.phone, formato 51XXXXXXXXX).
+--        Solo se usa para mandarle el código: sigue entrando con su celular y su contraseña.
+-- =====================================================================
+create or replace function public.sincronizar_celular_auth() returns trigger
+language plpgsql security definer set search_path = public, auth as $$
+declare v_cel text := regexp_replace(coalesce(new.phone, ''), '\D', '', 'g');
+begin
+  if new.role <> 'mamita' or v_cel !~ '^9[0-9]{8}$' then return new; end if;
+  begin
+    update auth.users set phone = '51' || v_cel
+    where id = new.id and phone is distinct from '51' || v_cel;
+  exception when unique_violation then
+    null; -- ese celular ya está en otra cuenta: no se bloquea el registro
+  end;
+  return new;
+end $$;
+revoke execute on function public.sincronizar_celular_auth() from public, anon, authenticated;
+do $$ begin
+  if to_regclass('auth.users') is not null then
+    execute 'drop trigger if exists trg_celular_auth on public.profiles';
+    execute 'create trigger trg_celular_auth after insert or update of phone, role on public.profiles for each row execute function public.sincronizar_celular_auth()';
+  end if;
+end $$;
+
+-- v4.2 · Una sola cuenta de mamita por celular (ahora la mamita puede registrarse con su Gmail para recuperar,
+--        pero SIEMPRE entra con su celular: dos cuentas con el mismo número no se podrían distinguir)
+create unique index if not exists mamita_celular_unico on public.profiles (regexp_replace(coalesce(phone, ''), '\D', '', 'g'))
+  where role = 'mamita' and coalesce(phone, '') <> '';
+
+
+-- =====================================================================
+-- v5.0 · Comensal: rango de edad y «eliminar» pedidos terminados de su historial
+-- =====================================================================
+alter table public.profiles add column if not exists rango_edad text;
+alter table public.profiles drop constraint if exists rango_edad_valido;
+alter table public.profiles add constraint rango_edad_valido check (rango_edad is null or rango_edad in ('18-20','21-25','26-30','31-40','41-50','51-60','61+'));
+alter table public.orders add column if not exists oculto_comensal boolean not null default false;
+
+create or replace function public.ocultar_pedido(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v public.orders%rowtype;
+begin
+  select * into v from public.orders where id = p_order;
+  if not found or v.comensal_id is distinct from auth.uid() then raise exception 'PEDIDO_NO_EXISTE'; end if;
+  if v.status not in ('entregado','cancelado','rechazado','expirado') then raise exception 'PEDIDO_EN_CURSO'; end if;
+  update public.orders set oculto_comensal = true where id = p_order;
+end $$;
+revoke execute on function public.ocultar_pedido(uuid) from public, anon;
+grant execute on function public.ocultar_pedido(uuid) to authenticated;
+
+
+-- =====================================================================
+-- v5.0 · DELIVERY AUTOMÁTICO POR DISTANCIA
+--   1) La Edge Function «delivery» calcula la ruta real (Google Maps si hay API key; si no, OSRM/OpenStreetMap, gratis)
+--      y guarda una COTIZACIÓN (válida 30 min) que el pedido usa tal cual: lo que el comensal ve es lo que paga.
+--   2) Sin cotización, el servidor calcula la distancia por su cuenta (línea recta × 1,35 por las calles).
+--   La distancia se mide desde la zona pública de la mamita (nunca se revela su casa).
+-- =====================================================================
+alter table public.app_config add column if not exists tarifa_delivery jsonb not null
+  default '[{"hasta_km":1.5,"costo":3},{"hasta_km":3,"costo":4},{"hasta_km":5,"costo":5},{"hasta_km":8,"costo":7},{"hasta_km":12,"costo":9}]'::jsonb;
+alter table public.orders add column if not exists delivery_km numeric(6,2);
+
+create table if not exists public.cotizaciones_delivery (
+  id          uuid primary key default gen_random_uuid(),
+  comensal_id uuid not null references public.profiles(id) on delete cascade,
+  mamita_id   uuid not null references public.profiles(id) on delete cascade,
+  lat double precision not null, lng double precision not null,
+  km numeric(6,2) not null, costo numeric(6,2), fuente text not null check (fuente in ('google','osrm','aprox')),
+  created_at  timestamptz not null default now()
+);
+alter table public.cotizaciones_delivery enable row level security;
+drop policy if exists cotizaciones_propias on public.cotizaciones_delivery;
+create policy cotizaciones_propias on public.cotizaciones_delivery for select to authenticated using (comensal_id = auth.uid());
+revoke insert, update, delete on public.cotizaciones_delivery from anon, authenticated;
+
+create or replace function public.tarifa_delivery(p_km numeric) returns numeric
+language sql stable security definer set search_path = public as $$
+  select (t->>'costo')::numeric
+  from public.app_config c, jsonb_array_elements(c.tarifa_delivery) t
+  where c.id = 1 and p_km <= (t->>'hasta_km')::numeric
+  order by (t->>'hasta_km')::numeric limit 1
+$$;
+
+create or replace function public.km_aprox(a_lat double precision, a_lng double precision, b_lat double precision, b_lng double precision)
+returns numeric language sql immutable as $$
+  select round((2 * 6371 * asin(sqrt(power(sin(radians(b_lat - a_lat) / 2), 2)
+         + cos(radians(a_lat)) * cos(radians(b_lat)) * power(sin(radians(b_lng - a_lng) / 2), 2))) * 1.35)::numeric, 1)
+$$;
+
+create or replace function public.costo_delivery_pedido(p_mamita uuid, p_lat double precision, p_lng double precision, p_cot uuid default null)
+returns table (km numeric, costo numeric, fuente text, fuera boolean)
+language plpgsql stable security definer set search_path = public as $$
+declare c public.cotizaciones_delivery%rowtype; m public.profiles%rowtype; v_km numeric;
+begin
+  if p_cot is not null then
+    select * into c from public.cotizaciones_delivery
+     where id = p_cot and comensal_id = auth.uid() and mamita_id = p_mamita and created_at > now() - interval '30 minutes'
+       and (p_lat is null or (abs(lat - p_lat) < 0.0006 and abs(lng - p_lng) < 0.0006));
+    if found then return query select c.km, c.costo, c.fuente, c.costo is null; return; end if;
+  end if;
+  select * into m from public.profiles where id = p_mamita;
+  if p_lat is null or p_lng is null or m.lat is null or m.lng is null then
+    return query select null::numeric, null::numeric, null::text, false; return;
+  end if;
+  v_km := public.km_aprox(m.lat, m.lng, p_lat, p_lng);
+  return query select v_km, public.tarifa_delivery(v_km), 'aprox'::text, public.tarifa_delivery(v_km) is null;
+end $$;
+
+create or replace function public.admin_set_tarifa_delivery(p_tabla jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare t jsonb; v_prev numeric := 0;
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  if jsonb_typeof(p_tabla) <> 'array' or jsonb_array_length(p_tabla) not between 1 and 10 then raise exception 'TARIFA_INVALIDA'; end if;
+  for t in select * from jsonb_array_elements(p_tabla) loop
+    if (t->>'hasta_km')::numeric <= v_prev or (t->>'hasta_km')::numeric > 50 or (t->>'costo')::numeric < 0 or (t->>'costo')::numeric > 50 then raise exception 'TARIFA_INVALIDA'; end if;
+    v_prev := (t->>'hasta_km')::numeric;
+  end loop;
+  update public.app_config set tarifa_delivery = p_tabla where id = 1;
+end $$;
+
+create or replace function public.tarifa_delivery_tabla() returns jsonb
+language sql stable security definer set search_path = public as $$ select tarifa_delivery from public.app_config where id = 1 $$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['public.costo_delivery_pedido(uuid, double precision, double precision, uuid)', 'public.admin_set_tarifa_delivery(jsonb)'] loop
+    execute format('revoke execute on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+  execute 'revoke execute on function public.tarifa_delivery(numeric) from public, anon, authenticated';
+  execute 'grant execute on function public.tarifa_delivery_tabla() to anon, authenticated';
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    execute 'grant execute on function public.tarifa_delivery(numeric) to service_role';
+    execute 'grant insert, select on public.cotizaciones_delivery to service_role';
+  end if;
+end $$;
+
+-- =====================================================================
+-- v5.0 · PEDIDOS PARA EVENTOS (cumpleaños, reunión de trabajo, graduación, otro)
+--   1) El comensal arma su evento en 3 pasos y elige a UNA mamita y sus platitos (cantidad por plato).
+--   2) La mamita acepta o rechaza.   3) Recién al aceptar, el comensal paga el TOTAL una sola vez
+--      (platos + delivery/movilidad por distancia) y la mamita confirma el pago.
+--   La comisión de MAMAYS es la misma: monto fijo por plato.
+-- =====================================================================
+create table if not exists public.eventos (
+  id            uuid primary key default gen_random_uuid(),
+  code          text not null unique default ('EVT-' || upper(substr(md5(random()::text), 1, 6))),
+  comensal_id   uuid not null references public.profiles(id) on delete cascade,
+  comensal_name text not null default '',
+  mamita_id     uuid not null references public.profiles(id) on delete cascade,
+  mamita_name   text not null default '',
+  tipo          text not null check (tipo in ('cumpleanos','trabajo','graduacion','otro')),
+  tipo_otro     text not null default '' check (length(tipo_otro) <= 60),
+  personas      int  not null check (personas between 5 and 200),
+  servicio      text not null check (servicio in ('cocinera','preparada')),
+  menu          jsonb not null default '[]'::jsonb,   -- [{dish_id, name, unit_price, qty, photo}]
+  fecha         date not null,
+  hora          text not null check (hora ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  zona          text not null default '',
+  direccion     text not null check (length(trim(direccion)) between 5 and 200),
+  telefono      text not null check (telefono ~ '^9[0-9]{8}$'),
+  notas         text not null default '' check (length(notas) <= 500),
+  lat double precision, lng double precision,
+  km            numeric(6,2),
+  subtotal      numeric(10,2) not null default 0,
+  delivery_cost numeric(10,2) not null default 0,
+  comision      numeric(10,2) not null default 0,
+  total         numeric(10,2) not null default 0,
+  status        text not null default 'solicitado' check (status in ('solicitado','aceptado','pago_enviado','pagado','rechazado','cancelado','realizado')),
+  motivo        text not null default '',
+  payment_method text not null default '' check (payment_method in ('','yape_manual','plin_manual','efectivo')),
+  voucher_url   text not null default '',
+  paid_at       timestamptz,
+  history       jsonb not null default '[]'::jsonb,
+  created_at    timestamptz not null default now()
+);
+create index if not exists eventos_comensal_idx on public.eventos(comensal_id, created_at desc);
+create index if not exists eventos_mamita_idx on public.eventos(mamita_id, created_at desc);
+alter table public.eventos enable row level security;
+drop policy if exists eventos_ver on public.eventos;
+create policy eventos_ver on public.eventos for select to authenticated
+  using (auth.uid() in (comensal_id, mamita_id) or public.es_admin());
+revoke insert, update, delete on public.eventos from anon, authenticated;
+grant select on public.eventos to authenticated;
+
+create or replace function public.crear_evento(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid uuid := auth.uid(); v_me public.profiles%rowtype; v_m public.profiles%rowtype;
+  v_menu jsonb := '[]'::jsonb; v_it jsonb; v_d public.dishes%rowtype; v_qty int; v_sub numeric := 0; v_n int := 0;
+  v_fecha date := (p->>'fecha')::date; v_hoy date := (public.ahora() at time zone 'America/Lima')::date;
+  v_lat double precision := nullif(p->>'lat','')::double precision; v_lng double precision := nullif(p->>'lng','')::double precision;
+  v_q record; v_deliv numeric := 0; v_km numeric; v_id uuid; v_personas int := (p->>'personas')::int;
+begin
+  select * into v_me from public.profiles where id = v_uid;
+  if v_me.role is distinct from 'comensal' then raise exception 'SOLO_COMENSALES'; end if;
+  select * into v_m from public.profiles where id = (p->>'mamita_id')::uuid and role = 'mamita';
+  if not found then raise exception 'MAMITA_NO_EXISTE'; end if;
+  if v_fecha is null or v_fecha < v_hoy + 1 or v_fecha > v_hoy + 90 then raise exception 'FECHA_EVENTO_INVALIDA'; end if;
+  if jsonb_typeof(p->'menu') <> 'array' or jsonb_array_length(p->'menu') = 0 then raise exception 'EVENTO_SIN_MENU'; end if;
+  for v_it in select * from jsonb_array_elements(p->'menu') loop
+    select * into v_d from public.dishes where id = (v_it->>'dish_id')::uuid;
+    if not found or v_d.mamita_id <> v_m.id then raise exception 'PLATOS_DE_OTRA_MAMITA'; end if;
+    v_qty := (v_it->>'qty')::int;
+    if v_qty is null or v_qty < 1 or v_qty > 300 then raise exception 'CANTIDAD_INVALIDA'; end if;
+    v_menu := v_menu || jsonb_build_object('dish_id', v_d.id, 'name', v_d.name, 'unit_price', v_d.price, 'qty', v_qty, 'photo', coalesce(v_d.photos[1], ''));
+    v_sub := v_sub + v_d.price * v_qty; v_n := v_n + v_qty;
+  end loop;
+  if v_n < v_personas then raise exception 'PLATOS_INSUFICIENTES'; end if;
+  -- delivery (comida preparada) o movilidad (cocinera a domicilio): misma tabla por distancia
+  select * into v_q from public.costo_delivery_pedido(v_m.id, v_lat, v_lng, nullif(p->>'cotizacion','')::uuid);
+  if v_q.fuera then raise exception 'FUERA_DE_ZONA'; end if;
+  v_deliv := coalesce(v_q.costo, 0); v_km := v_q.km;
+  insert into public.eventos(comensal_id, comensal_name, mamita_id, mamita_name, tipo, tipo_otro, personas, servicio, menu, fecha, hora, zona, direccion, telefono, notas,
+                             lat, lng, km, subtotal, delivery_cost, comision, total, history)
+  values (v_uid, v_me.full_name, v_m.id, v_m.full_name, p->>'tipo', coalesce(p->>'tipo_otro',''), v_personas, p->>'servicio', v_menu, v_fecha, p->>'hora',
+          coalesce(p->>'zona',''), trim(p->>'direccion'), regexp_replace(coalesce(p->>'telefono',''), '\D', '', 'g'), coalesce(p->>'notas',''),
+          v_lat, v_lng, v_km, v_sub, v_deliv, least(v_sub, public.comision_plato() * v_n), v_sub + v_deliv,
+          jsonb_build_array(jsonb_build_object('status','solicitado','at',now())))
+  returning id into v_id;
+  perform public.notify(v_m.id, '🎉 ¡Te piden para un evento!', v_me.full_name || ' quiere ' || v_n || ' platitos para el ' || to_char(v_fecha, 'DD/MM') || '. Revísalo y acepta si puedes.', null, 'evento');
+  return v_id;
+end $$;
+
+-- mamita: aceptar / rechazar / confirmar pago / realizado · comensal: cancelar / enviar pago
+create or replace function public.evento_estado(p_id uuid, p_status text, p_extra jsonb default '{}'::jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare v public.eventos%rowtype; ok boolean := false; v_msg text;
+begin
+  select * into v from public.eventos where id = p_id for update;
+  if not found then raise exception 'EVENTO_NO_EXISTE'; end if;
+  if v.mamita_id = auth.uid() then
+    ok := (v.status = 'solicitado' and p_status in ('aceptado','rechazado'))
+       or (v.status in ('aceptado','pago_enviado') and p_status = 'pagado')
+       or (v.status = 'pagado' and p_status = 'realizado');
+  elsif v.comensal_id = auth.uid() then
+    ok := (v.status in ('solicitado','aceptado') and p_status = 'cancelado')
+       or (v.status = 'aceptado' and p_status = 'pago_enviado');
+  end if;
+  if not ok then raise exception 'TRANSICION_NO_PERMITIDA'; end if;
+  if p_status = 'pago_enviado' then
+    if coalesce(p_extra->>'payment_method','') not in ('yape_manual','plin_manual') or length(coalesce(p_extra->>'voucher','')) < 5 then raise exception 'FALTA_CONSTANCIA'; end if;
+  end if;
+  update public.eventos set status = p_status,
+         motivo = case when p_status in ('rechazado','cancelado') then left(coalesce(p_extra->>'motivo',''), 200) else motivo end,
+         payment_method = case when p_status = 'pago_enviado' then p_extra->>'payment_method' else payment_method end,
+         voucher_url = case when p_status = 'pago_enviado' then p_extra->>'voucher' else voucher_url end,
+         paid_at = case when p_status = 'pagado' then now() else paid_at end,
+         history = history || jsonb_build_array(jsonb_build_object('status', p_status, 'at', now()))
+   where id = p_id;
+  v_msg := case p_status
+    when 'aceptado' then '¡' || v.mamita_name || ' aceptó tu evento! Ya puedes pagar el total: S/ ' || to_char(v.total, 'FM999990.00') || '.'
+    when 'rechazado' then v.mamita_name || ' no podrá atender tu evento esta vez. ' || coalesce(p_extra->>'motivo','')
+    when 'pagado' then 'La mamita confirmó tu pago. ¡Tu evento está asegurado! 🎉'
+    when 'realizado' then '¡Gracias por celebrar con MAMAYS! ❤️'
+    else null end;
+  if p_status in ('cancelado','pago_enviado') then
+    perform public.notify(v.mamita_id, case when p_status = 'cancelado' then 'Evento cancelado' else '💸 Te enviaron el pago de un evento' end,
+      v.comensal_name || case when p_status = 'cancelado' then ' canceló el evento ' else ' envió la constancia del evento ' end || v.code || '.', null, 'evento');
+  elsif v_msg is not null then
+    perform public.notify(v.comensal_id, '🎉 Tu evento ' || v.code, v_msg, null, 'evento');
+  end if;
+end $$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['public.crear_evento(jsonb)', 'public.evento_estado(uuid, text, jsonb)'] loop
+    execute format('revoke execute on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'eventos') then
+      execute 'alter publication supabase_realtime add table public.eventos';
+    end if;
+  end if;
+end $$;
+
+-- =====================================================================
+-- v6.0 · SUPERVISOR MAMAYS + ALTA DE MAMITAS (video → perfil → revisión → aprobación)
+-- =====================================================================
+-- Estado de la cuenta:
+--   mamita:   en_registro (recién creada, completa su perfil) → en_revision → activa | observada (debe corregir) | suspendida
+--   comensal: activa | suspendida
+-- Las cuentas que ya existían quedan ACTIVAS (default).
+alter table public.profiles add column if not exists estado_cuenta text not null default 'activa';
+alter table public.profiles add column if not exists revision_nota text not null default '';
+alter table public.profiles add column if not exists registro_enviado_at timestamptz;
+alter table public.profiles add column if not exists aprobada_at timestamptz;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'profiles_estado_cuenta') then
+    alter table public.profiles add constraint profiles_estado_cuenta check (estado_cuenta in ('en_registro','en_revision','activa','observada','suspendida'));
+  end if;
+end $$;
+
+-- Nadie cambia su propio estado de cuenta desde la app (solo con las funciones del servidor)
+create or replace function public.protect_profile_fields()
+returns trigger language plpgsql as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    new.role  := old.role;
+    new.email := old.email;
+    new.estado_cuenta := old.estado_cuenta;
+    new.revision_nota := old.revision_nota;
+    new.registro_enviado_at := old.registro_enviado_at;
+    new.aprobada_at := old.aprobada_at;
+  end if;
+  new.id := old.id;
+  return new;
+end $$;
+
+-- La mamá nueva empieza «en registro» (video + perfil); el comensal, activo
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  m jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  v_mamita boolean := m->>'role' = 'mamita';
+begin
+  insert into public.profiles (
+    id, role, full_name, email, phone, zone, address,
+    allergies, other_allergies, preferences, avoid_foods,
+    public_zone_label, bio, home_description, show_home, yape_name, yape_phone, estado_cuenta
+  ) values (
+    new.id,
+    case when v_mamita then 'mamita' else 'comensal' end,
+    coalesce(m->>'full_name',''),
+    coalesce(new.email,''),
+    coalesce(m->>'phone',''),
+    coalesce(m->>'zone',''),
+    coalesce(m->>'address',''),
+    coalesce(array(select jsonb_array_elements_text(coalesce(m->'allergies','[]'::jsonb))), '{}'),
+    coalesce(m->>'other_allergies',''),
+    coalesce(m->>'preferences',''),
+    coalesce(m->>'avoid_foods',''),
+    coalesce(m->>'public_zone_label',''),
+    coalesce(m->>'bio',''),
+    coalesce(m->>'home_description',''),
+    coalesce((m->>'show_home')::boolean, false),
+    coalesce(m->>'yape_name',''),
+    coalesce(m->>'yape_phone',''),
+    case when v_mamita then 'en_registro' else 'activa' end
+  )
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+-- Historial de acciones del supervisor (quién cambió qué y cuándo)
+create table if not exists public.admin_log (
+  id           bigint generated always as identity primary key,
+  admin_id     uuid references public.profiles(id) on delete set null,
+  admin_nombre text not null default '',
+  accion       text not null,
+  objetivo     text not null default '',
+  detalle      jsonb not null default '{}'::jsonb,
+  created_at   timestamptz not null default now()
+);
+create index if not exists admin_log_fecha_idx on public.admin_log(created_at desc);
+alter table public.admin_log enable row level security;
+drop policy if exists admin_log_ver on public.admin_log;
+create policy admin_log_ver on public.admin_log for select to authenticated using (public.es_admin());
+
+create or replace function public.log_admin(p_accion text, p_objetivo text, p_detalle jsonb default '{}'::jsonb)
+returns void language sql security definer set search_path = public as $$
+  insert into public.admin_log(admin_id, admin_nombre, accion, objetivo, detalle)
+  values (auth.uid(), coalesce((select full_name from public.profiles where id = auth.uid()), ''), p_accion, coalesce(p_objetivo, ''), coalesce(p_detalle, '{}'::jsonb));
+$$;
+revoke all on function public.log_admin(text,text,jsonb) from public, anon, authenticated;
+
+-- Cualquier cambio de configuración (comisión, tarifas, cierre, contacto, monedas) queda registrado solo
+create or replace function public.log_config() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_cambios jsonb;
+begin
+  select coalesce(jsonb_object_agg(n.key, jsonb_build_object('antes', o.value, 'ahora', n.value)), '{}'::jsonb) into v_cambios
+    from jsonb_each(to_jsonb(new)) n join jsonb_each(to_jsonb(old)) o using (key) where n.value is distinct from o.value;
+  if v_cambios <> '{}'::jsonb then perform public.log_admin('config', 'Configuración de MAMAYS', v_cambios); end if;
+  return new;
+end $$;
+drop trigger if exists trg_log_config on public.app_config;
+create trigger trg_log_config after update on public.app_config for each row execute function public.log_config();
+
+-- Regla de monedas configurable (S/ 1 gastado = N monedas) y bono de primera compra
+alter table public.app_config add column if not exists monedas_por_sol numeric(5,2) not null default 1;
+alter table public.app_config add column if not exists bono_primera_compra int not null default 20;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'app_config_monedas') then
+    alter table public.app_config add constraint app_config_monedas check (monedas_por_sol between 0 and 10 and bono_primera_compra between 0 and 500);
+  end if;
+end $$;
+
+create or replace function public.abonar_monedas_pedido(p_order uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.orders%rowtype; c int; m numeric; pts int;
+        v_tasa numeric := coalesce((select monedas_por_sol from public.app_config where id = 1), 1);
+        v_bono int := coalesce((select bono_primera_compra from public.app_config where id = 1), 20);
+begin
+  select * into v from public.orders where id = p_order and status = 'entregado';
+  if not found then return; end if;
+
+  select count(*) into c from public.orders where comensal_id = v.comensal_id and status = 'entregado' and id <> v.id;
+  m := (public.nivel_de('comensal', c)->>'mult')::numeric;
+  pts := floor(v.total * v_tasa * m)::int;
+  if pts > 0 then
+    insert into public.points_ledger(user_id, delta, reason, detail, order_id)
+    values (v.comensal_id, pts, 'compra', 'Pedido ' || v.code, v.id) on conflict do nothing;
+    if found then
+      perform public.notify(v.comensal_id, '🪙 +' || pts || ' monedas Mamays', 'Ganaste ' || pts || ' monedas por tu pedido ' || v.code || '. ¡Canjéalas por premios!', v.id);
+    end if;
+  end if;
+  if c = 0 and v_bono > 0 then
+    insert into public.points_ledger(user_id, delta, reason, detail, order_id)
+    values (v.comensal_id, v_bono, 'primera_compra', 'Bono de primera compra', v.id) on conflict do nothing;
+  end if;
+
+  select count(*) into c from public.orders where mamita_id = v.mamita_id and status = 'entregado' and id <> v.id;
+  m := (public.nivel_de('mamita', c)->>'mult')::numeric;
+  pts := floor(v.subtotal * v_tasa * m)::int;
+  if pts > 0 then
+    insert into public.points_ledger(user_id, delta, reason, detail, order_id)
+    values (v.mamita_id, pts, 'venta', 'Venta ' || v.code, v.id) on conflict do nothing;
+    if found then
+      perform public.notify(v.mamita_id, '🪙 +' || pts || ' monedas Mamays', 'Ganaste ' || pts || ' monedas por tu venta ' || v.code || '.', v.id);
+    end if;
+  end if;
+end $$;
+revoke all on function public.abonar_monedas_pedido(uuid) from public, anon, authenticated;
+
+-- Platitos: el supervisor puede ocultarlos o destacarlos (la mamita no puede cambiar esas marcas)
+alter table public.dishes add column if not exists oculto_admin boolean not null default false;
+alter table public.dishes add column if not exists destacado boolean not null default false;
+alter table public.dishes add column if not exists oculto_nota text not null default '';
+create or replace function public.protect_dish_fields() returns trigger language plpgsql as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    if tg_op = 'INSERT' then new.oculto_admin := false; new.destacado := false; new.oculto_nota := '';
+    else new.oculto_admin := old.oculto_admin; new.destacado := old.destacado; new.oculto_nota := old.oculto_nota; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_protect_dish on public.dishes;
+create trigger trg_protect_dish before insert or update on public.dishes for each row execute function public.protect_dish_fields();
+
+-- Solo una mamita ACTIVA (aprobada) publica platitos
+drop policy if exists "platos: la mamita crea los suyos" on public.dishes;
+create policy "platos: la mamita crea los suyos" on public.dishes for insert
+  with check (
+    mamita_id = auth.uid()
+    and exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'mamita' and p.estado_cuenta = 'activa')
+  );
+
+-- Reseñas: el supervisor puede ocultarlas; cualquiera puede reportarlas (no se borran solas)
+alter table public.reviews add column if not exists oculta boolean not null default false;
+alter table public.reviews add column if not exists reportada boolean not null default false;
+alter table public.reviews add column if not exists motivo_reporte text not null default '';
+drop policy if exists "reseñas: todos pueden leer" on public.reviews;
+create policy "reseñas: todos pueden leer" on public.reviews for select using (not oculta or author_id = auth.uid() or public.es_admin());
+
+-- Vistas públicas: el catálogo solo muestra mamitas activas; los platitos traen sus marcas del supervisor
+drop view if exists public.dishes_view;
+create view public.dishes_view as
+select
+  d.*,
+  c.sold,
+  c.reserved,
+  greatest(d.portions - c.sold - c.reserved, 0) as available,
+  p.full_name as mamita_name,
+  p.zone      as mamita_zone,
+  p.estado_cuenta as mamita_estado,
+  (select round(avg(r.rating)::numeric, 1) from public.reviews r where r.kind = 'mamita' and r.mamita_id = d.mamita_id) as mamita_rating,
+  (select round(avg(r.rating)::numeric, 1) from public.reviews r where r.kind = 'dish' and r.dish_id = d.id) as rating,
+  (select count(*) from public.reviews r where r.dish_id = d.id and not r.oculta)::int as review_count
+from public.dishes d
+join public.profiles p on p.id = d.mamita_id
+cross join lateral public.dish_counts(d.id) c;
+
+drop view if exists public.mamitas_public;
+create view public.mamitas_public as
+select
+  p.id, p.full_name, p.zone, p.public_zone_label, p.bio,
+  case when p.show_home then p.home_description else '' end as home_description,
+  case when p.show_home then p.home_photos else '{}'::text[] end as home_photos,
+  p.avatar_url, p.yape_name, p.yape_phone, p.plin_name, p.plin_phone, p.lat, p.lng, p.house_rules,
+  (select round(avg(r.rating)::numeric, 1) from public.reviews r where r.kind = 'mamita' and r.mamita_id = p.id) as rating,
+  (select count(*) from public.reviews r where r.kind = 'mamita' and r.mamita_id = p.id)::int as rating_count,
+  (select count(*) from public.dishes d where d.mamita_id = p.id and not d.paused and not d.oculto_admin)::int as dish_count
+from public.profiles p
+where p.role = 'mamita' and p.estado_cuenta = 'activa';
+grant select on public.dishes_view, public.mamitas_public to anon, authenticated;
+
+-- Reglas que el servidor hace cumplir aunque alguien salte la app:
+--   no se pide a una mamita que no está activa, ni un platito oculto; una cuenta suspendida no pide ni comenta
+create or replace function public.validar_pedido_v6() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if (select estado_cuenta from public.profiles where id = new.mamita_id) is distinct from 'activa' then raise exception 'MAMITA_NO_DISPONIBLE'; end if;
+  if (select estado_cuenta from public.profiles where id = new.comensal_id) = 'suspendida' then raise exception 'CUENTA_SUSPENDIDA'; end if;
+  return new;
+end $$;
+drop trigger if exists trg_validar_pedido_v6 on public.orders;
+create trigger trg_validar_pedido_v6 before insert on public.orders for each row execute function public.validar_pedido_v6();
+drop trigger if exists trg_validar_evento_v6 on public.eventos;
+create trigger trg_validar_evento_v6 before insert on public.eventos for each row execute function public.validar_pedido_v6();
+
+create or replace function public.validar_item_v6() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_d public.dishes%rowtype;
+begin
+  select * into v_d from public.dishes where id = new.dish_id;
+  if found and v_d.oculto_admin then raise exception 'PLATO_PAUSADO:%', v_d.name; end if;
+  return new;
+end $$;
+drop trigger if exists trg_validar_item_v6 on public.order_items;
+create trigger trg_validar_item_v6 before insert on public.order_items for each row execute function public.validar_item_v6();
+
+create or replace function public.validar_autor_v6() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if (select estado_cuenta from public.profiles where id = new.author_id) = 'suspendida' then raise exception 'CUENTA_SUSPENDIDA'; end if;
+  return new;
+end $$;
+drop trigger if exists trg_validar_autor_v6 on public.reviews;
+create trigger trg_validar_autor_v6 before insert on public.reviews for each row execute function public.validar_autor_v6();
+
+-- La mamita envía su registro para la ÚNICA revisión inicial
+create or replace function public.enviar_registro_mamita() returns text
+language plpgsql security definer set search_path = public as $$
+declare v public.profiles%rowtype; v_falta text := ''; a record;
+begin
+  select * into v from public.profiles where id = auth.uid() for update;
+  if v.role is distinct from 'mamita' then raise exception 'SOLO_MAMITAS'; end if;
+  if v.estado_cuenta not in ('en_registro','observada') then raise exception 'REGISTRO_YA_ENVIADO'; end if;
+  if length(trim(v.full_name)) < 5 then v_falta := 'nombre';
+  elsif coalesce(v.avatar_url,'') = '' then v_falta := 'foto';
+  elsif v.birth_date is null then v_falta := 'fecha_nacimiento';
+  elsif v.birth_date > (public.lima_today() - interval '18 years')::date then raise exception 'MAMITA_MENOR_DE_EDAD';
+  elsif v.birth_date < (public.lima_today() - interval '100 years')::date then v_falta := 'fecha_nacimiento';
+  elsif coalesce(v.zone,'') = '' then v_falta := 'zona';
+  elsif length(trim(coalesce(v.bio,''))) < 20 then v_falta := 'presentacion';
+  elsif coalesce(v.yape_phone,'') !~ '^9\d{8}$' and coalesce(v.plin_phone,'') !~ '^9\d{8}$' then v_falta := 'cobro';
+  elsif greatest(length(trim(coalesce(v.yape_name,''))), length(trim(coalesce(v.plin_name,'')))) < 3 then v_falta := 'titular';
+  elsif length(trim(coalesce(v.home_description,''))) < 10 then v_falta := 'cocina';
+  end if;
+  if v_falta <> '' then raise exception 'REGISTRO_INCOMPLETO:%', v_falta; end if;
+  update public.profiles set estado_cuenta = 'en_revision', registro_enviado_at = now(), revision_nota = '' where id = v.id;
+  for a in select id from public.profiles where role = 'admin' loop
+    perform public.notify(a.id, '👩‍🍳 Nueva mamita por revisar', v.full_name || ' envió su registro. Revísalo en «Mamitas → Pendientes».', null, 'admin_revision');
+  end loop;
+  return 'en_revision';
+end $$;
+
+-- Supervisor: cambiar el estado de una cuenta (aprobar, pedir correcciones, suspender, reactivar)
+create or replace function public.admin_cuenta_estado(p_id uuid, p_estado text, p_nota text default '') returns void
+language plpgsql security definer set search_path = public as $$
+declare v public.profiles%rowtype; v_nota text := left(trim(coalesce(p_nota,'')), 300);
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  select * into v from public.profiles where id = p_id for update;
+  if not found or v.role = 'admin' then raise exception 'CUENTA_NO_EXISTE'; end if;
+  if p_estado not in ('activa','observada','suspendida') or (v.role = 'comensal' and p_estado = 'observada') then raise exception 'ESTADO_INVALIDO'; end if;
+  if p_estado in ('observada','suspendida') and length(v_nota) < 5 then raise exception 'FALTA_MOTIVO'; end if;
+  if p_estado = 'activa' and v.role = 'mamita' and v.estado_cuenta = 'en_registro' then raise exception 'REGISTRO_SIN_ENVIAR'; end if;
+  update public.profiles set estado_cuenta = p_estado, revision_nota = case when p_estado = 'activa' then '' else v_nota end,
+         aprobada_at = case when p_estado = 'activa' and aprobada_at is null and v.role = 'mamita' then now() else aprobada_at end
+   where id = p_id;
+  perform public.log_admin(case p_estado when 'activa' then case when v.estado_cuenta in ('en_revision','observada') then 'aprobar_mamita' else 'reactivar_cuenta' end
+                                         when 'observada' then 'pedir_correcciones' else 'suspender_cuenta' end,
+                           v.full_name || ' (' || v.role || ')', jsonb_build_object('antes', v.estado_cuenta, 'ahora', p_estado, 'nota', v_nota));
+  if p_estado = 'activa' and v.role = 'mamita' and v.estado_cuenta in ('en_revision','observada') then
+    perform public.notify(p_id, '🎉 ¡Ya eres parte de MAMAYS!', 'Tu cuenta está activa. Publica tu primer platito 🍲', null, 'cuenta_aprobada');
+  elsif p_estado = 'activa' then
+    perform public.notify(p_id, 'Tu cuenta está activa otra vez', '¡Qué bueno tenerte de vuelta!', null, 'cuenta_activa');
+  elsif p_estado = 'observada' then
+    perform public.notify(p_id, '✏️ Falta un detallito en tu registro', v_nota, null, 'cuenta_observada');
+  else
+    perform public.notify(p_id, 'Tu cuenta fue suspendida', v_nota || ' Si crees que es un error, escríbenos.', null, 'cuenta_suspendida');
+  end if;
+end $$;
+
+-- Supervisor: ocultar / mostrar / destacar / eliminar platitos
+create or replace function public.admin_plato(p_id uuid, p_accion text, p_nota text default '') returns void
+language plpgsql security definer set search_path = public as $$
+declare v public.dishes%rowtype; v_nota text := left(trim(coalesce(p_nota,'')), 200);
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  select * into v from public.dishes where id = p_id for update;
+  if not found then raise exception 'PLATO_NO_EXISTE'; end if;
+  if p_accion = 'ocultar' then
+    if length(v_nota) < 5 then raise exception 'FALTA_MOTIVO'; end if;
+    update public.dishes set oculto_admin = true, oculto_nota = v_nota, destacado = false where id = p_id;
+    perform public.notify(v.mamita_id, 'MAMAYS ocultó tu platito «' || v.name || '»', v_nota, null, 'plato_oculto');
+  elsif p_accion = 'mostrar' then
+    update public.dishes set oculto_admin = false, oculto_nota = '' where id = p_id;
+    perform public.notify(v.mamita_id, 'Tu platito «' || v.name || '» ya se ve otra vez', '¡A cocinar! 🍲', null, 'plato_visible');
+  elsif p_accion = 'destacar' then
+    if v.oculto_admin then raise exception 'PLATO_OCULTO'; end if;
+    update public.dishes set destacado = true where id = p_id;
+    perform public.notify(v.mamita_id, '⭐ ¡Tu platito «' || v.name || '» está destacado!', 'Ahora aparece en «Destacados» del inicio.', null, 'plato_destacado');
+  elsif p_accion = 'quitar_destacado' then
+    update public.dishes set destacado = false where id = p_id;
+  elsif p_accion = 'eliminar' then
+    if exists (select 1 from public.order_items where dish_id = p_id) then raise exception 'PLATO_CON_PEDIDOS'; end if;
+    delete from public.dishes where id = p_id;
+  else raise exception 'ACCION_INVALIDA'; end if;
+  perform public.log_admin('plato_' || p_accion, v.name || ' · ' || coalesce((select full_name from public.profiles where id = v.mamita_id), ''), jsonb_build_object('nota', v_nota));
+end $$;
+
+-- Reportar una reseña (cualquier usuario) y moderarla (supervisor)
+create or replace function public.reportar_resena(p_id uuid, p_motivo text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'NO_AUTENTICADO'; end if;
+  if length(trim(coalesce(p_motivo,''))) < 3 then raise exception 'FALTA_MOTIVO'; end if;
+  update public.reviews set reportada = true, motivo_reporte = left(trim(p_motivo), 200) where id = p_id and not oculta;
+  if not found then raise exception 'RESENA_NO_EXISTE'; end if;
+end $$;
+
+create or replace function public.admin_resena(p_id uuid, p_accion text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v public.reviews%rowtype;
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  select * into v from public.reviews where id = p_id for update;
+  if not found then raise exception 'RESENA_NO_EXISTE'; end if;
+  if p_accion = 'ocultar' then update public.reviews set oculta = true, reportada = false where id = p_id;
+  elsif p_accion = 'mostrar' then update public.reviews set oculta = false where id = p_id;
+  elsif p_accion = 'descartar' then update public.reviews set reportada = false, motivo_reporte = '' where id = p_id;
+  else raise exception 'ACCION_INVALIDA'; end if;
+  perform public.log_admin('resena_' || p_accion, v.author_name || ': «' || left(v.body, 60) || '»', jsonb_build_object('motivo', v.motivo_reporte));
+end $$;
+
+-- Banners y promociones del inicio
+create table if not exists public.banners (
+  id         uuid primary key default gen_random_uuid(),
+  titulo     text not null check (length(titulo) between 3 and 70),
+  texto      text not null default '' check (length(texto) <= 140),
+  imagen     text not null default '',
+  boton      text not null default 'Ver platitos' check (length(boton) <= 24),
+  destino    text not null default 'platos' check (destino in ('platos','eventos','monedas','favoritos')),
+  publico    text not null default 'comensal' check (publico in ('comensal','mamita')),
+  activo     boolean not null default true,
+  orden      int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.banners enable row level security;
+drop policy if exists banners_ver on public.banners;
+create policy banners_ver on public.banners for select using (activo or public.es_admin());
+insert into public.banners(titulo, texto, boton, destino, orden)
+select 'Hoy se come rico, como en casa ❤️', 'Platitos caseros de las mamitas de Puno, recién hechos.', 'Ver platitos', 'platos', 1
+where not exists (select 1 from public.banners);
+
+create or replace function public.admin_guardar_banner(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid := nullif(p->>'id','')::uuid;
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  if v_id is null then
+    insert into public.banners(titulo, texto, imagen, boton, destino, publico, activo, orden)
+    values (trim(p->>'titulo'), trim(coalesce(p->>'texto','')), coalesce(p->>'imagen',''), coalesce(nullif(trim(p->>'boton'),''), 'Ver platitos'),
+            coalesce(p->>'destino','platos'), coalesce(p->>'publico','comensal'), coalesce((p->>'activo')::boolean, true), coalesce((p->>'orden')::int, 0))
+    returning id into v_id;
+  else
+    update public.banners set titulo = trim(p->>'titulo'), texto = trim(coalesce(p->>'texto','')), imagen = coalesce(p->>'imagen',''),
+           boton = coalesce(nullif(trim(p->>'boton'),''), 'Ver platitos'), destino = coalesce(p->>'destino','platos'), publico = coalesce(p->>'publico','comensal'),
+           activo = coalesce((p->>'activo')::boolean, true), orden = coalesce((p->>'orden')::int, 0)
+     where id = v_id;
+    if not found then raise exception 'BANNER_NO_EXISTE'; end if;
+  end if;
+  perform public.log_admin('banner_guardar', trim(p->>'titulo'), p - 'imagen');
+  return v_id;
+end $$;
+
+create or replace function public.admin_borrar_banner(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_t text;
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  delete from public.banners where id = p_id returning titulo into v_t;
+  if v_t is null then raise exception 'BANNER_NO_EXISTE'; end if;
+  perform public.log_admin('banner_borrar', v_t, '{}'::jsonb);
+end $$;
+
+-- Premios de monedas (crear, editar, activar/desactivar) y regla de monedas
+drop policy if exists "premios: todos los ven" on public.rewards;
+create policy "premios: todos los ven" on public.rewards for select using (active or public.es_admin());
+create or replace function public.admin_guardar_premio(p jsonb) returns text
+language plpgsql security definer set search_path = public as $$
+declare v_id text := coalesce(nullif(trim(p->>'id'),''), 'p' || substr(md5(random()::text), 1, 8));
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  if length(trim(coalesce(p->>'name',''))) < 3 or coalesce((p->>'cost')::int, 0) < 1 or coalesce((p->>'cost')::int, 0) > 10000 then raise exception 'PREMIO_INVALIDO'; end if;
+  if coalesce(p->>'kind','') not in ('descuento','delivery_gratis','obsequio') or coalesce(p->>'role','') not in ('comensal','mamita') then raise exception 'PREMIO_INVALIDO'; end if;
+  if p->>'kind' = 'descuento' and not (coalesce((p->>'value')::numeric, 0) between 1 and 50) then raise exception 'PREMIO_INVALIDO'; end if;
+  insert into public.rewards(id, role, name, description, cost, kind, value, active, sort)
+  values (v_id, p->>'role', trim(p->>'name'), trim(coalesce(p->>'description','')), (p->>'cost')::int, p->>'kind',
+          case when p->>'kind' = 'descuento' then (p->>'value')::numeric else 0 end, coalesce((p->>'active')::boolean, true), coalesce((p->>'sort')::int, 9))
+  on conflict (id) do update set role = excluded.role, name = excluded.name, description = excluded.description, cost = excluded.cost,
+     kind = excluded.kind, value = excluded.value, active = excluded.active, sort = excluded.sort;
+  perform public.log_admin('premio_guardar', trim(p->>'name'), p);
+  return v_id;
+end $$;
+
+create or replace function public.admin_set_monedas(p_por_sol numeric, p_bono int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  if not (p_por_sol between 0 and 10) or not (p_bono between 0 and 500) then raise exception 'REGLA_MONEDAS_INVALIDA'; end if;
+  update public.app_config set monedas_por_sol = p_por_sol, bono_primera_compra = p_bono where id = 1;
+end $$;
+
+-- Avisos masivos del supervisor (a comensales, a mamitas o a todos)
+create or replace function public.admin_enviar_aviso(p_publico text, p_titulo text, p_cuerpo text) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  if p_publico not in ('comensal','mamita','todos') then raise exception 'PUBLICO_INVALIDO'; end if;
+  if length(trim(coalesce(p_titulo,''))) < 3 or length(p_titulo) > 80 or length(coalesce(p_cuerpo,'')) > 300 then raise exception 'AVISO_INVALIDO'; end if;
+  insert into public.notifications(user_id, title, body, kind)
+  select id, '📢 ' || trim(p_titulo), trim(coalesce(p_cuerpo,'')), 'aviso_mamays' from public.profiles
+   where role in ('comensal','mamita') and (p_publico = 'todos' or role = p_publico) and estado_cuenta <> 'suspendida';
+  get diagnostics n = row_count;
+  perform public.log_admin('aviso_enviar', trim(p_titulo), jsonb_build_object('publico', p_publico, 'personas', n, 'texto', p_cuerpo));
+  return n;
+end $$;
+
+-- Todo lo que necesita el panel del supervisor (solo admin)
+create or replace function public.admin_supervisor() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  return jsonb_build_object(
+    'mamitas', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', p.id, 'full_name', p.full_name, 'email', p.email, 'phone', p.phone, 'zone', p.zone, 'avatar_url', p.avatar_url,
+        'birth_date', p.birth_date, 'bio', p.bio, 'home_description', p.home_description, 'home_photos', to_jsonb(p.home_photos), 'house_rules', to_jsonb(p.house_rules),
+        'public_zone_label', p.public_zone_label, 'address', p.address,
+        'yape_name', p.yape_name, 'yape_phone', p.yape_phone, 'plin_name', p.plin_name, 'plin_phone', p.plin_phone,
+        'estado_cuenta', p.estado_cuenta, 'revision_nota', p.revision_nota, 'registro_enviado_at', p.registro_enviado_at, 'aprobada_at', p.aprobada_at,
+        'created_at', p.created_at, 'lat', p.lat, 'lng', p.lng,
+        'rating', (select round(avg(r.rating)::numeric, 1) from public.reviews r where r.kind = 'mamita' and r.mamita_id = p.id),
+        'rating_count', (select count(*) from public.reviews r where r.kind = 'mamita' and r.mamita_id = p.id),
+        'platos', (select count(*) from public.dishes d where d.mamita_id = p.id and not d.oculto_admin),
+        'pedidos', (select count(*) from public.orders o where o.mamita_id = p.id and o.status not in ('reservado','expirado')),
+        'ventas', (select coalesce(sum(o.subtotal), 0) from public.orders o where o.mamita_id = p.id and o.status = 'entregado')
+      ) order by p.created_at desc) from public.profiles p where p.role = 'mamita'), '[]'::jsonb),
+    'comensales', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', p.id, 'full_name', p.full_name, 'email', p.email, 'phone', p.phone, 'zone', p.zone, 'address', p.address,
+        'rango_edad', p.rango_edad, 'allergies', to_jsonb(p.allergies), 'estado_cuenta', p.estado_cuenta, 'revision_nota', p.revision_nota, 'created_at', p.created_at,
+        'pedidos', (select count(*) from public.orders o where o.comensal_id = p.id and o.status = 'entregado'),
+        'cancelados', (select count(*) from public.orders o where o.comensal_id = p.id and o.status in ('cancelado','rechazado')),
+        'gastado', (select coalesce(sum(o.total), 0) from public.orders o where o.comensal_id = p.id and o.status = 'entregado'),
+        'favoritos', (select count(*) from public.favorites f where f.user_id = p.id),
+        'monedas', (select coalesce(sum(l.delta), 0) from public.points_ledger l where l.user_id = p.id)
+      ) order by p.created_at desc) from public.profiles p where p.role = 'comensal'), '[]'::jsonb),
+    'platos', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', d.id, 'name', d.name, 'mamita_id', d.mamita_id, 'mamita_name', p.full_name, 'price', d.price, 'photo', coalesce(d.photos[1], ''),
+        'category', d.category, 'paused', d.paused, 'oculto_admin', d.oculto_admin, 'oculto_nota', d.oculto_nota, 'destacado', d.destacado, 'created_at', d.created_at,
+        'rating', (select round(avg(r.rating)::numeric, 1) from public.reviews r where r.kind = 'dish' and r.dish_id = d.id),
+        'vendidos', (select coalesce(sum(i.qty), 0) from public.order_items i join public.orders o on o.id = i.order_id where i.dish_id = d.id and o.status = 'entregado')
+      ) order by d.created_at desc) from public.dishes d join public.profiles p on p.id = d.mamita_id), '[]'::jsonb),
+    'resenas', coalesce((select jsonb_agg(x order by x->>'created_at' desc) from (
+        select jsonb_build_object('id', r.id, 'kind', r.kind, 'rating', r.rating, 'body', r.body, 'reply', r.reply, 'author_name', r.author_name,
+          'mamita_name', p.full_name, 'dish_name', d.name, 'verified', r.verified, 'oculta', r.oculta, 'reportada', r.reportada,
+          'motivo_reporte', r.motivo_reporte, 'created_at', r.created_at) x
+          from public.reviews r join public.profiles p on p.id = r.mamita_id left join public.dishes d on d.id = r.dish_id
+         order by r.reportada desc, r.created_at desc limit 300) t), '[]'::jsonb),
+    'banners', coalesce((select jsonb_agg(to_jsonb(b) order by b.orden, b.created_at) from public.banners b), '[]'::jsonb),
+    'premios', coalesce((select jsonb_agg(to_jsonb(w) order by w.role, w.sort) from public.rewards w), '[]'::jsonb),
+    'monedas', (select jsonb_build_object('por_sol', monedas_por_sol, 'bono_primera', bono_primera_compra) from public.app_config where id = 1),
+    'log', coalesce((select jsonb_agg(to_jsonb(l) order by l.created_at desc) from (select * from public.admin_log order by created_at desc limit 200) l), '[]'::jsonb)
+  );
+end $$;
+
+-- Pedidos del panel con todo el detalle (delivery, pago, ubicación, historial)
+create or replace function public.admin_pedidos_detalle(p_desde timestamptz, p_hasta timestamptz) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object(
+    'id', o.id, 'delivery_km', o.delivery_km, 'delivery_address', o.delivery_address, 'delivery_lat', o.delivery_lat, 'delivery_lng', o.delivery_lng,
+    'receiver_name', o.receiver_name, 'receiver_phone', o.receiver_phone, 'paid_at', o.paid_at, 'payment_id', o.payment_id,
+    'voucher', o.voucher_url <> '', 'history', o.history, 'notes', o.notes, 'pickup_lat', o.pickup_lat, 'pickup_lng', o.pickup_lng,
+    'mamita_lat', m.lat, 'mamita_lng', m.lng, 'aviso_salida_at', o.aviso_salida_at, 'llegada_at', o.llegada_at
+  )) from public.orders o join public.profiles m on m.id = o.mamita_id where o.created_at >= p_desde and o.created_at < p_hasta), '[]'::jsonb);
+end $$;
+
+-- Banners activos para el inicio
+create or replace function public.banners_activos(p_publico text default 'comensal') returns setof public.banners
+language sql stable security definer set search_path = public as $$
+  select * from public.banners where activo and publico = p_publico order by orden, created_at;
+$$;
+
+-- el restablecimiento de contraseñas también queda en el historial
+create or replace function public.admin_restablecer_clave(p_dato text, p_nueva text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_dato text := lower(trim(coalesce(p_dato, ''))); v_cel text; v_uid uuid; v_n int; r record;
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  if length(coalesce(p_nueva, '')) < 6 then raise exception 'CLAVE_CORTA'; end if;
+  if position('@' in v_dato) > 0 then
+    select id into v_uid from public.profiles where lower(email) = v_dato;
+  else
+    v_cel := right(regexp_replace(v_dato, '\D', '', 'g'), 9);
+    if v_cel !~ '^9[0-9]{8}$' then raise exception 'DATO_INVALIDO'; end if;
+    select id into v_uid from public.profiles where lower(email) like '%+cel' || v_cel || '@%' limit 1;
+    if v_uid is null then
+      select count(*) into v_n from public.profiles where phone = v_cel;
+      if v_n > 1 then raise exception 'VARIAS_CUENTAS'; end if;
+      select id into v_uid from public.profiles where phone = v_cel;
+    end if;
+  end if;
+  if v_uid is null then raise exception 'CUENTA_NO_EXISTE'; end if;
+  update auth.users set encrypted_password = crypt(p_nueva, gen_salt('bf')),
+    email_confirmed_at = coalesce(email_confirmed_at, now()), updated_at = now()
+  where id = v_uid;
+  insert into public.interactions(user_id, tipo, ref_id) values (auth.uid(), 'clave_restablecida', v_uid::text);
+  perform public.log_admin('restablecer_clave', (select full_name || ' (' || role || ')' from public.profiles where id = v_uid), '{}'::jsonb);
+  select full_name, role, email into r from public.profiles where id = v_uid;
+  return jsonb_build_object('nombre', r.full_name, 'rol', r.role, 'ingresa_con', case when r.email like '%+cel%' then 'celular' else r.email end);
+end $$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array[
+    'public.enviar_registro_mamita()', 'public.admin_cuenta_estado(uuid, text, text)', 'public.admin_plato(uuid, text, text)',
+    'public.reportar_resena(uuid, text)', 'public.admin_resena(uuid, text)', 'public.admin_guardar_banner(jsonb)', 'public.admin_borrar_banner(uuid)',
+    'public.admin_guardar_premio(jsonb)', 'public.admin_set_monedas(numeric, int)', 'public.admin_enviar_aviso(text, text, text)',
+    'public.admin_supervisor()', 'public.admin_pedidos_detalle(timestamptz, timestamptz)'] loop
+    execute format('revoke execute on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+  grant execute on function public.banners_activos(text) to anon, authenticated;
+  -- las políticas que leen visitantes sin sesión (reseñas, banners) preguntan si es admin: responde «no»
+  grant execute on function public.es_admin() to anon, authenticated;
+end $$;
+
+
+-- =====================================================================
+-- MAMAYS v7.0
+--  · Pedidos abiertos todo el tiempo (sin cierre de las 10:00).
+--  · Pagos: TODOS al número de MAMAYS (+51 982 377 173, cuenta Plin; también desde Yape), con captura y código.
+--  · Delivery con aliados (Nodo Delivery / DeliBoy) y tarifa por zona.
+--  · La mamita ya no registra número de cobro.
+--  · Comisión: MAMAYS retiene el 15 % del precio de los platitos; la mamá recibe el 85 %.
+--  · El delivery del aliado se paga DIRECTO al número del aliado (fuera del pago a MAMAYS).
+--  · Rol REPARTIDOR ALIADO: toma pedidos «Listo para recoger», marca «Recogí» y «Entregué» (hora + ubicación).
+--  reglas_v7 = true activa estas reglas (las pruebas antiguas la ponen en false).
+-- =====================================================================
+alter table public.app_config add column if not exists reglas_v7 boolean not null default true;
+update public.app_config set cierre_modo = 'abierto' where id = 1 and cierre_modo <> 'abierto';
+
+create or replace function public.pedidos_abiertos()
+returns boolean language sql stable security definer set search_path = public as $$
+  select case when coalesce(c.reglas_v7, true) then true
+              else case c.cierre_modo
+                     when 'abierto' then true
+                     when 'cerrado' then false
+                     else (public.ahora() at time zone c.zona_horaria)::time < c.hora_cierre
+                   end end
+    from public.app_config c where c.id = 1
+$$;
+
+alter table public.orders  add column if not exists codigo_pago text not null default '';
+alter table public.eventos add column if not exists codigo_pago text not null default '';
+alter table public.orders  add column if not exists delivery_aliado text not null default '';
+alter table public.orders  add column if not exists delivery_zona text not null default '';
+alter table public.orders  add column if not exists delivery_zona_detectada text not null default '';
+-- v7: el comensal le paga el delivery DIRECTO al aliado (a su número), aparte del pago a MAMAYS
+alter table public.orders  add column if not exists delivery_pago_directo boolean not null default false;
+
+-- v7: el cupón «Delivery gratis» ahora devuelve el costo del delivery como descuento en los platitos
+update public.rewards set description = 'MAMAYS te devuelve el costo del delivery como descuento en tus platitos (el delivery se paga al aliado).'
+ where id = 'delivery' and description = 'No pagas el delivery en tu próximo pedido.';
+
+-- v7: COMISIÓN = 15 % del precio de los platitos (MAMAYS retiene el 15 %, la mamá recibe el 85 %).
+-- El delivery no entra en el 15 % ni en el abono a la mamá. Lo ajusta el admin con admin_set_comision (%).
+update public.app_config set comision_pct = 15 where id = 1 and reglas_v7 and comision_pct = 2;
+create or replace function public.comision_v7() returns trigger
+language plpgsql set search_path = public as $$
+declare v_pct numeric; v7 boolean;
+begin
+  select comision_pct, coalesce(reglas_v7, true) into v_pct, v7 from public.app_config where id = 1;
+  if not v7 or new.comision is null then return new; end if;
+  if tg_op = 'UPDATE' then
+    if new.comision is not distinct from old.comision and new.subtotal is not distinct from old.subtotal then return new; end if;
+  end if;
+  new.comision := round(new.subtotal * coalesce(v_pct, 15) / 100, 2);
+  return new;
+end $$;
+drop trigger if exists orders_comision_v7 on public.orders;
+create trigger orders_comision_v7 before insert or update of comision, subtotal on public.orders
+  for each row execute function public.comision_v7();
+drop trigger if exists eventos_comision_v7 on public.eventos;
+create trigger eventos_comision_v7 before insert or update of comision, subtotal on public.eventos
+  for each row execute function public.comision_v7();
+
+-- Tarifario de los aliados de delivery por zona (S/). null = ese aliado no llega a esa zona.
+--  Nodo Delivery: Naranja 7 · Verde 8 · Azul 9 · Amarilla 10
+--  DeliBoy:       base urbana 8 (Naranja/Verde) · zonas altas 10 (Azul/Amarilla) · muy alejadas 20
+create or replace function public.tarifa_aliado(p_aliado text, p_zona text) returns numeric
+language sql immutable set search_path = public as $$
+  select (case p_aliado
+    when 'nodo' then case p_zona when 'naranja' then 7 when 'verde' then 8 when 'azul' then 9 when 'amarilla' then 10 end
+    when 'deliboy' then case p_zona when 'naranja' then 8 when 'verde' then 8 when 'azul' then 10 when 'amarilla' then 10 when 'muy_alejada' then 20 end
+  end)::numeric
+$$;
+grant execute on function public.tarifa_aliado(text, text) to anon, authenticated;
+
+create or replace function public.place_order(p jsonb)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_uid      uuid := auth.uid();
+  v_me       public.profiles%rowtype;
+  v_mamita   public.profiles%rowtype;
+  v_mode     text := p->>'mode';
+  v_pay      text := p->>'payment_method';
+  v_item     jsonb;
+  v_dish     public.dishes%rowtype;
+  v_qty      int;
+  v_avail    int;
+  v_sub      numeric := 0;
+  v_deliv    numeric := 0;
+  v_code     text;
+  v_order    uuid;
+  v_status   text;
+  v_now      timestamptz := now();
+  v_guests   int := coalesce((p->>'guests')::int, 1);
+  v_dlat     double precision := nullif(p->>'delivery_lat','')::double precision;
+  v_dlng     double precision := nullif(p->>'delivery_lng','')::double precision;
+  v_ext      jsonb;
+  v_ext_tot  numeric;
+  v_ext_id   text;
+  v_found    jsonb;
+  v_group    uuid := nullif(current_setting('mamays.grupo', true), '')::uuid;  -- solo lo pone place_orders
+  v_cup      public.redemptions%rowtype;
+  v_desc     numeric := 0;
+  v_q        record;      -- v5.0: delivery por distancia
+  v7         boolean := coalesce((select reglas_v7 from public.app_config where id = 1), true);
+  v_aliado   text := coalesce(p->>'aliado', '');
+  v_zona     text := coalesce(p->>'zona', '');
+begin
+  if v_uid is null then raise exception 'NO_AUTENTICADO'; end if;
+  select * into v_me from public.profiles where id = v_uid;
+  if v_me.role is distinct from 'comensal' then raise exception 'SOLO_COMENSALES'; end if;
+  -- Cierre de pedidos (hora del SERVIDOR en zona Perú): la hora del celular no cuenta
+  if not public.pedidos_abiertos() then raise exception 'PEDIDOS_CERRADOS'; end if;
+
+  select * into v_mamita from public.profiles where id = (p->>'mamita_id')::uuid and role = 'mamita';
+  if not found then raise exception 'MAMITA_NO_EXISTE'; end if;
+
+  if v_mode not in ('delivery','recojo','en_casa') then raise exception 'MODALIDAD_INVALIDA'; end if;
+  if v_mode = 'en_casa' then
+    if coalesce((p->>'terms_accepted')::boolean, false) is not true then raise exception 'TERMINOS_REQUERIDOS'; end if;
+    if v_guests not between 1 and 6 then raise exception 'COMENSALES_INVALIDOS'; end if;
+  else
+    v_guests := 1;
+  end if;
+  if v_pay  not in ('yape','tarjeta','yape_manual','plin_manual','efectivo') then raise exception 'PAGO_INVALIDO'; end if;
+  -- v7.0: todos los pagos llegan al único número de MAMAYS, y solo por Plin
+  if v7 and v_pay <> 'plin_manual' then raise exception 'PAGO_SOLO_PLIN_MAMAYS'; end if;
+  -- v7.0: el delivery lo hace un aliado (Nodo Delivery o DeliBoy) y se cobra según la zona
+  if v7 and v_mode = 'delivery' then
+    if v_aliado not in ('nodo','deliboy') then raise exception 'ELIGE_ALIADO_DELIVERY'; end if;
+    if v_zona not in ('naranja','verde','azul','amarilla','muy_alejada') then raise exception 'ELIGE_ZONA_DELIVERY'; end if;
+    if public.tarifa_aliado(v_aliado, v_zona) is null then raise exception 'ALIADO_SIN_COBERTURA'; end if;
+  end if;
+  if v_mode = 'delivery' and length(trim(coalesce(p->>'delivery_address',''))) < 5 then
+    raise exception 'FALTA_DIRECCION';
+  end if;
+  if jsonb_array_length(coalesce(p->'items','[]'::jsonb)) = 0 then raise exception 'CARRITO_VACIO'; end if;
+
+  perform public.expire_reservations();
+
+  -- código único
+  loop
+    v_code := 'MAM-' || (1000000 + floor(random() * 8999999))::int::text;
+    exit when not exists (select 1 from public.orders where code = v_code);
+  end loop;
+
+  -- Todo pago previo (Yape, tarjeta o constancia) reserva la porción 15 minutos; el efectivo va directo
+  v_status := case when v_pay = 'efectivo' then 'enviado' else 'reservado' end;
+
+  if (v_dlat is null) <> (v_dlng is null) or not public.coords_validas(v_dlat, v_dlng) then
+    raise exception 'UBICACION_INVALIDA';
+  end if;
+
+  insert into public.orders (code, comensal_id, comensal_name, mamita_id, mamita_name, status, mode,
+                             payment_method, subtotal, delivery_cost, total, delivery_address,
+                             receiver_name, receiver_phone, payer_name, notes, reserved_until, history,
+                             guests, terms_accepted_at, terms_version, delivery_lat, delivery_lng, group_id)
+  values (v_code, v_uid, v_me.full_name, v_mamita.id, v_mamita.full_name, v_status, v_mode, v_pay,
+          0, 0, 0,
+          case when v_mode = 'delivery' then trim(p->>'delivery_address') else '' end,
+          coalesce(nullif(trim(p->>'receiver_name'),''), v_me.full_name),
+          coalesce(nullif(trim(p->>'receiver_phone'),''), v_me.phone),
+          coalesce(nullif(trim(p->>'payer_name'),''), v_me.full_name),
+          left(coalesce(p->>'notes',''), 300),
+          case when v_pay <> 'efectivo' then v_now + interval '15 minutes' end,
+          jsonb_build_array(jsonb_build_object('status', v_status, 'at', v_now)),
+          v_guests,
+          case when v_mode = 'en_casa' then v_now end,
+          case when v_mode = 'en_casa' then left(coalesce(p->>'terms_version', 'v1'), 20) else '' end,
+          case when v_mode = 'delivery' then v_dlat end,
+          case when v_mode = 'delivery' then v_dlng end,
+          v_group)
+  returning id into v_order;
+
+  for v_item in select * from jsonb_array_elements(p->'items') loop
+    v_qty := (v_item->>'qty')::int;
+    if v_qty is null or v_qty < 1 or v_qty > 20 then raise exception 'CANTIDAD_INVALIDA'; end if;
+
+    -- Bloquea el plato: dos pedidos simultáneos no pueden llevarse la misma porción
+    select * into v_dish from public.dishes where id = (v_item->>'dish_id')::uuid for update;
+    if not found then raise exception 'PLATO_NO_EXISTE'; end if;
+    if v_dish.mamita_id <> v_mamita.id then raise exception 'PLATOS_DE_OTRA_MAMITA'; end if;
+    if v_dish.paused then raise exception 'PLATO_PAUSADO:%', v_dish.name; end if;
+    if v_mode = 'delivery' and v_dish.delivery_mode = 'recojo' then
+      raise exception 'SOLO_RECOJO:%', v_dish.name; end if;
+    if v_mode = 'recojo' and v_dish.delivery_mode = 'delivery' then
+      raise exception 'SOLO_DELIVERY:%', v_dish.name; end if;
+    if v_mode = 'en_casa' and not v_dish.dine_in then
+      raise exception 'SIN_COMER_EN_CASA:%', v_dish.name; end if;
+
+    -- Extras elegidos: se validan contra los que ofrece la mamita y el precio sale de la base de datos
+    v_ext := '[]'::jsonb; v_ext_tot := 0;
+    for v_ext_id in select jsonb_array_elements_text(coalesce(v_item->'extras', '[]'::jsonb)) loop
+      select x into v_found from jsonb_array_elements(v_dish.extras) x where x->>'id' = v_ext_id;
+      if v_found is null then raise exception 'EXTRA_INVALIDO:%', v_dish.name; end if;
+      if v_ext @> jsonb_build_array(jsonb_build_object('id', v_ext_id)) then continue; end if;
+      v_ext := v_ext || jsonb_build_array(jsonb_build_object('id', v_ext_id, 'name', v_found->>'name', 'price', (v_found->>'price')::numeric));
+      v_ext_tot := v_ext_tot + (v_found->>'price')::numeric;
+    end loop;
+
+    select v_dish.portions - c.sold - c.reserved into v_avail from public.dish_counts(v_dish.id) c;
+    if v_qty > v_avail then raise exception 'SIN_STOCK:%', v_dish.name; end if;
+
+    insert into public.order_items(order_id, dish_id, dish_name, unit_price, qty, photo, extras, extras_total)
+    values (v_order, v_dish.id, v_dish.name, v_dish.price, v_qty, coalesce(v_dish.photos[1], ''), v_ext, v_ext_tot);
+
+    v_sub := v_sub + (v_dish.price + v_ext_tot) * v_qty;
+    if v_mode = 'delivery' then v_deliv := greatest(v_deliv, coalesce(v_dish.delivery_cost, 0)); end if;
+  end loop;
+
+  -- v5.0: DELIVERY AUTOMÁTICO por distancia (tabla de tarifas de MAMAYS). Si hay ubicación de entrega,
+  -- manda la distancia (cotización de la ruta real o, si no hay, cálculo del servidor); si no, el costo del plato.
+  if v7 and v_mode = 'delivery' then
+    v_deliv := public.tarifa_aliado(v_aliado, v_zona);
+    update public.orders set delivery_aliado = v_aliado, delivery_zona = v_zona,
+           delivery_zona_detectada = case when coalesce(p->>'zona_detectada','') in ('naranja','verde','azul','amarilla','muy_alejada','') then coalesce(p->>'zona_detectada','') else '' end
+     where id = v_order;
+  elsif v_mode = 'delivery' then
+    select * into v_q from public.costo_delivery_pedido(v_mamita.id, v_dlat, v_dlng, nullif(p->>'cotizacion','')::uuid);
+    if v_q.fuera then raise exception 'FUERA_DE_ZONA'; end if;
+    if v_q.costo is not null then
+      v_deliv := v_q.costo;
+      update public.orders set delivery_km = v_q.km where id = v_order;
+    end if;
+  end if;
+
+  -- Cupón de monedas Mamays (descuento o delivery gratis)
+  if nullif(p->>'coupon','') is not null then
+    select * into v_cup from public.redemptions where id = (p->>'coupon')::uuid and user_id = v_uid for update;
+    if not found or v_cup.status <> 'activo' or v_cup.kind not in ('descuento','delivery_gratis') then raise exception 'CUPON_INVALIDO'; end if;
+    if v_cup.kind = 'delivery_gratis' then
+      if v_mode <> 'delivery' then raise exception 'CUPON_SOLO_DELIVERY'; end if;
+      -- v7: el delivery se paga directo al aliado; MAMAYS devuelve ese monto como descuento en los platitos
+      v_desc := case when v7 then least(v_deliv, v_sub) else v_deliv end;
+    else
+      v_desc := least(v_cup.value, v_sub);
+    end if;
+    update public.redemptions set status = 'usado', order_id = v_order, used_at = now() where id = v_cup.id;
+  end if;
+
+  if v_mode = 'en_casa' then
+    update public.orders set house_rules = v_mamita.house_rules where id = v_order;
+  end if;
+
+  -- v7: el delivery del aliado se paga DIRECTO al aliado (no entra al pago a MAMAYS, ni al 15 %, ni al abono de la mamá)
+  update public.orders set subtotal = v_sub, delivery_cost = v_deliv, discount = v_desc,
+         coupon_id = case when v_desc > 0 or v_cup.id is not null then v_cup.id end,
+         delivery_pago_directo = (v7 and v_mode = 'delivery'),
+         -- v7: tramo de distancia (1: hasta 2 km · 2: de 2 a 4 km · 3: más de 4 km · 4: muy alejada) y tarifa del aliado, en columnas aparte
+         tramo = case when v7 and v_mode = 'delivery' then case v_zona when 'naranja' then 1 when 'verde' then 2 when 'azul' then 3 when 'amarilla' then 3 when 'muy_alejada' then 4 end end,
+         tarifa_delivery = case when v7 and v_mode = 'delivery' then v_deliv else 0 end,
+         total = v_sub - v_desc + case when v7 and v_mode = 'delivery' then 0 else v_deliv end
+   where id = v_order;
+
+  if v_status = 'enviado' then
+    perform public.notify(v_mamita.id, '¡Nuevo pedido!', v_me.full_name || ' pidió (' || v_code || '), pago en efectivo.', v_order);
+  end if;
+
+  return v_order;
+end $$;
+
+create or replace function public.place_orders(p jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_groups jsonb := coalesce(p->'groups', '[]'::jsonb);
+  v_n      int   := jsonb_array_length(coalesce(p->'groups', '[]'::jsonb));
+  v_gid    uuid;
+  v_g      jsonb;
+  v_i      int := 0;
+  v_ids    jsonb := '[]'::jsonb;
+  v_id     uuid;
+begin
+  if v_n = 0 then raise exception 'CARRITO_VACIO'; end if;
+  if v_n > 5 then raise exception 'DEMASIADAS_MAMITAS'; end if;
+  if (select count(distinct g->>'mamita_id') from jsonb_array_elements(v_groups) g) <> v_n then raise exception 'MAMITA_REPETIDA'; end if;
+  if v_n > 1 and p->>'mode' = 'en_casa' then raise exception 'EN_CASA_UNA_MAMITA'; end if;
+  -- v7.0: con el pago único a MAMAYS, un solo Plin sirve para los pedidos de varias mamitas
+  if v_n > 1 and p->>'payment_method' in ('yape_manual','plin_manual')
+     and not coalesce((select reglas_v7 from public.app_config where id = 1), true) then raise exception 'YAPE_MANUAL_UNA_MAMITA'; end if;
+
+  v_gid := case when v_n > 1 then gen_random_uuid() end;
+  perform set_config('mamays.grupo', coalesce(v_gid::text, ''), true);
+  for v_g in select * from jsonb_array_elements(v_groups) loop
+    v_id := public.place_order((p - 'groups' - 'coupon')
+              || jsonb_build_object('mamita_id', v_g->'mamita_id', 'items', v_g->'items', 'cotizacion', v_g->'cotizacion')
+              || case when v_i = 0 and nullif(p->>'coupon','') is not null then jsonb_build_object('coupon', p->'coupon') else '{}'::jsonb end);
+    v_ids := v_ids || to_jsonb(v_id::text);
+    v_i := v_i + 1;
+  end loop;
+  perform set_config('mamays.grupo', '', true);
+  return v_ids;
+end $$;
+
+drop function if exists public.submit_voucher(uuid, text);
+create or replace function public.submit_voucher(p_order uuid, p_voucher text, p_codigo text default '')
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.orders%rowtype;
+  v7 boolean := coalesce((select reglas_v7 from public.app_config where id = 1), true);
+  v_cod text := upper(regexp_replace(coalesce(p_codigo,''), '[^A-Za-z0-9]', '', 'g'));
+begin
+  select * into v from public.orders where id = p_order for update;
+  if not found or v.comensal_id <> auth.uid() then raise exception 'PEDIDO_NO_EXISTE'; end if;
+  if v.status <> 'reservado' or v.payment_method not in ('yape_manual','plin_manual') then raise exception 'ESTADO_INVALIDO'; end if;
+  if not public.pedidos_abiertos() then raise exception 'PEDIDOS_CERRADOS'; end if;
+
+  if v.reserved_until < now() then
+    update public.orders set status = 'expirado',
+      history = history || jsonb_build_array(jsonb_build_object('status','expirado','at',now()))
+     where id = p_order;
+    raise exception 'RESERVA_VENCIDA';
+  end if;
+  if length(coalesce(p_voucher,'')) < 5 then raise exception 'FALTA_CONSTANCIA'; end if;
+  -- v7.0: además de la captura, el código de verificación/operación que muestra la constancia
+  if v7 and length(v_cod) not between 3 and 20 then raise exception 'FALTA_CODIGO_PAGO'; end if;
+
+  update public.orders
+     set voucher_url = p_voucher, codigo_pago = v_cod, status = 'enviado', reserved_until = null,
+         history = history || jsonb_build_array(jsonb_build_object('status','enviado','at',now()))
+   where id = p_order;
+
+  perform public.notify(v.mamita_id, '¡Nuevo pedido!',
+    v.comensal_name || case when v7 then ' pagó a MAMAYS (Yape/Plin)' else ' pagó con ' || case when v.payment_method = 'plin_manual' then 'Plin' else 'Yape' end end
+      || ' S/ ' || to_char(v.total,'FM9990.00') || ' (' || v.code || ')'
+      || case when v_cod <> '' then '. Código de operación: ' || v_cod else '' end || '. Revisa la constancia.', p_order);
+end $$;
+
+grant execute on function public.submit_voucher(uuid, text, text) to authenticated;
+revoke execute on function public.submit_voucher(uuid, text, text) from public, anon;
+
+create or replace function public.evento_estado(p_id uuid, p_status text, p_extra jsonb default '{}'::jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare v public.eventos%rowtype; ok boolean := false; v_msg text;
+  v7 boolean := coalesce((select reglas_v7 from public.app_config where id = 1), true);
+  v_cod text := upper(regexp_replace(coalesce(p_extra->>'codigo',''), '[^A-Za-z0-9]', '', 'g'));
+begin
+  select * into v from public.eventos where id = p_id for update;
+  if not found then raise exception 'EVENTO_NO_EXISTE'; end if;
+  if v.mamita_id = auth.uid() then
+    ok := (v.status = 'solicitado' and p_status in ('aceptado','rechazado'))
+       or (v.status in ('aceptado','pago_enviado') and p_status = 'pagado')
+       or (v.status = 'pagado' and p_status = 'realizado');
+  elsif v.comensal_id = auth.uid() then
+    ok := (v.status in ('solicitado','aceptado') and p_status = 'cancelado')
+       or (v.status = 'aceptado' and p_status = 'pago_enviado');
+  end if;
+  if not ok then raise exception 'TRANSICION_NO_PERMITIDA'; end if;
+  if p_status = 'pago_enviado' then
+    if coalesce(p_extra->>'payment_method','') not in ('yape_manual','plin_manual') or length(coalesce(p_extra->>'voucher','')) < 5 then raise exception 'FALTA_CONSTANCIA'; end if;
+    if v7 and p_extra->>'payment_method' <> 'plin_manual' then raise exception 'PAGO_SOLO_PLIN_MAMAYS'; end if;
+    if v7 and length(v_cod) not between 3 and 20 then raise exception 'FALTA_CODIGO_PAGO'; end if;
+  end if;
+  update public.eventos set status = p_status,
+         motivo = case when p_status in ('rechazado','cancelado') then left(coalesce(p_extra->>'motivo',''), 200) else motivo end,
+         payment_method = case when p_status = 'pago_enviado' then p_extra->>'payment_method' else payment_method end,
+         voucher_url = case when p_status = 'pago_enviado' then p_extra->>'voucher' else voucher_url end,
+         codigo_pago = case when p_status = 'pago_enviado' then v_cod else codigo_pago end,
+         paid_at = case when p_status = 'pagado' then now() else paid_at end,
+         history = history || jsonb_build_array(jsonb_build_object('status', p_status, 'at', now()))
+   where id = p_id;
+  v_msg := case p_status
+    when 'aceptado' then '¡' || v.mamita_name || ' aceptó tu evento! Ya puedes pagar el total: S/ ' || to_char(v.total, 'FM999990.00') || '.'
+    when 'rechazado' then v.mamita_name || ' no podrá atender tu evento esta vez. ' || coalesce(p_extra->>'motivo','')
+    when 'pagado' then 'La mamita confirmó tu pago. ¡Tu evento está asegurado! 🎉'
+    when 'realizado' then '¡Gracias por celebrar con MAMAYS! ❤️'
+    else null end;
+  if p_status in ('cancelado','pago_enviado') then
+    perform public.notify(v.mamita_id, case when p_status = 'cancelado' then 'Evento cancelado' else '💸 Te enviaron el pago de un evento' end,
+      v.comensal_name || case when p_status = 'cancelado' then ' canceló el evento ' else ' envió la constancia del evento ' end || v.code || '.', null, 'evento');
+  elsif v_msg is not null then
+    perform public.notify(v.comensal_id, '🎉 Tu evento ' || v.code, v_msg, null, 'evento');
+  end if;
+end $$;
+
+create or replace function public.enviar_registro_mamita() returns text
+language plpgsql security definer set search_path = public as $$
+declare v public.profiles%rowtype; v_falta text := ''; a record;
+  v7 boolean := coalesce((select reglas_v7 from public.app_config where id = 1), true);
+begin
+  select * into v from public.profiles where id = auth.uid() for update;
+  if v.role is distinct from 'mamita' then raise exception 'SOLO_MAMITAS'; end if;
+  if v.estado_cuenta not in ('en_registro','observada') then raise exception 'REGISTRO_YA_ENVIADO'; end if;
+  if length(trim(v.full_name)) < 5 then v_falta := 'nombre';
+  -- v7: la foto es opcional (no bloquea la creación de la cuenta)
+  elsif not v7 and coalesce(v.avatar_url,'') = '' then v_falta := 'foto';
+  elsif v.birth_date is null then v_falta := 'fecha_nacimiento';
+  elsif v.birth_date > (public.lima_today() - interval '18 years')::date then raise exception 'MAMITA_MENOR_DE_EDAD';
+  elsif v.birth_date < (public.lima_today() - interval '100 years')::date then v_falta := 'fecha_nacimiento';
+  elsif coalesce(v.zone,'') = '' then v_falta := 'zona';
+  elsif length(trim(coalesce(v.bio,''))) < 20 then v_falta := 'presentacion';
+  -- v7.0: la mamita ya no registra un número de cobro: todos los pagos llegan al Plin de MAMAYS
+  elsif not v7 and coalesce(v.yape_phone,'') !~ '^9\d{8}$' and coalesce(v.plin_phone,'') !~ '^9\d{8}$' then v_falta := 'cobro';
+  elsif not v7 and greatest(length(trim(coalesce(v.yape_name,''))), length(trim(coalesce(v.plin_name,'')))) < 3 then v_falta := 'titular';
+  elsif length(trim(coalesce(v.home_description,''))) < 10 then v_falta := 'cocina';
+  end if;
+  if v_falta <> '' then raise exception 'REGISTRO_INCOMPLETO:%', v_falta; end if;
+  -- v7: sin espera — la cuenta queda ACTIVA al crearla; el equipo la ve y puede suspenderla si hace falta
+  if v7 then
+    update public.profiles set estado_cuenta = 'activa', registro_enviado_at = now(), aprobada_at = now(), revision_nota = '' where id = v.id;
+    for a in select id from public.profiles where role = 'admin' loop
+      perform public.notify(a.id, '👩‍🍳 Nueva mamita en MAMAYS', v.full_name || ' creó su cuenta. Puedes ver su perfil en «Mamitas».', null, 'admin_revision');
+    end loop;
+    return 'activa';
+  end if;
+  update public.profiles set estado_cuenta = 'en_revision', registro_enviado_at = now(), revision_nota = '' where id = v.id;
+  for a in select id from public.profiles where role = 'admin' loop
+    perform public.notify(a.id, '👩‍🍳 Nueva mamita por revisar', v.full_name || ' envió su registro. Revísalo en «Mamitas → Pendientes».', null, 'admin_revision');
+  end loop;
+  return 'en_revision';
+end $$;
+
+-- v7.0: el supervisor ve el código de verificación del Plin y el aliado/zona del delivery
+create or replace function public.admin_pedidos_detalle(p_desde timestamptz, p_hasta timestamptz) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object(
+    'id', o.id, 'delivery_km', o.delivery_km, 'delivery_address', o.delivery_address, 'delivery_lat', o.delivery_lat, 'delivery_lng', o.delivery_lng,
+    'receiver_name', o.receiver_name, 'receiver_phone', o.receiver_phone, 'paid_at', o.paid_at, 'payment_id', o.payment_id,
+    'voucher', o.voucher_url <> '', 'history', o.history, 'notes', o.notes, 'pickup_lat', o.pickup_lat, 'pickup_lng', o.pickup_lng,
+    'mamita_lat', m.lat, 'mamita_lng', m.lng, 'aviso_salida_at', o.aviso_salida_at, 'llegada_at', o.llegada_at,
+    'codigo_pago', o.codigo_pago, 'delivery_aliado', o.delivery_aliado, 'delivery_zona', o.delivery_zona, 'delivery_zona_detectada', o.delivery_zona_detectada
+  )) from public.orders o join public.profiles m on m.id = o.mamita_id where o.created_at >= p_desde and o.created_at < p_hasta), '[]'::jsonb);
+end $$;
+
+-- v7.0 · uso diario de la asistente «Ollita IA» (lo cuenta la Edge Function con la service_role)
+create table if not exists public.ollita_uso (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  dia date not null,
+  n int not null default 0,
+  primary key (user_id, dia)
+);
+alter table public.ollita_uso enable row level security;
+create or replace function public.ollita_contar_uso(p_user uuid, p_dia date) returns int
+language sql security definer set search_path = public as $$
+  insert into public.ollita_uso(user_id, dia, n) values (p_user, p_dia, 1)
+  on conflict (user_id, dia) do update set n = public.ollita_uso.n + 1
+  returning n;
+$$;
+revoke all on function public.ollita_contar_uso(uuid, date) from public, anon, authenticated;
+grant execute on function public.ollita_contar_uso(uuid, date) to service_role;
+
+
+-- =====================================================================
+-- v7.0 · ROL REPARTIDOR ALIADO
+--  · Se registra con su celular (elige su aliado: Nodo Delivery o DeliBoy) y el supervisor lo aprueba.
+--  · Ve los pedidos «Listo para recoger» de SU aliado. «Tomar pedido» lo asigna (nadie más lo ve).
+--  · Al tomarlo se libera la dirección y el teléfono del comensal mientras el pedido esté activo.
+--  · «Recogí» → En camino (hora + ubicación; aviso de salida una sola vez).
+--  · «Entregué» → Entregado (hora + ubicación; habilita la calificación). Solo después de «Recogí».
+--  · «Reportar problema» alerta al equipo.
+--  · La tarifa del delivery (tarifa_delivery) NO entra al 15 % de MAMAYS ni al 85 % de la mamá.
+-- =====================================================================
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check check (role in ('comensal','mamita','admin','repartidor'));
+alter table public.profiles add column if not exists aliado text not null default '';
+alter table public.profiles add column if not exists placa text not null default '';
+
+alter table public.orders add column if not exists repartidor_id     uuid references public.profiles(id) on delete set null;
+alter table public.orders add column if not exists repartidor_nombre text not null default '';
+alter table public.orders add column if not exists tomado_at         timestamptz;
+alter table public.orders add column if not exists hora_recojo       timestamptz;
+alter table public.orders add column if not exists ubicacion_recojo  jsonb;
+alter table public.orders add column if not exists hora_entrega      timestamptz;
+alter table public.orders add column if not exists ubicacion_entrega jsonb;
+alter table public.orders add column if not exists tramo             smallint;
+alter table public.orders add column if not exists tarifa_delivery   numeric(6,2) not null default 0;
+create index if not exists orders_listos_aliado on public.orders (delivery_aliado, status) where repartidor_id is null;
+create index if not exists orders_repartidor on public.orders (repartidor_id, status);
+
+create table if not exists public.reportes_reparto (
+  id            bigint generated always as identity primary key,
+  order_id      uuid not null references public.orders(id) on delete cascade,
+  repartidor_id uuid references public.profiles(id) on delete set null,
+  motivo        text not null check (motivo in ('no_responde','direccion_incorrecta','no_esta_listo','otro')),
+  nota          text not null default '',
+  resuelto      boolean not null default false,
+  created_at    timestamptz not null default now()
+);
+alter table public.reportes_reparto enable row level security;
+drop policy if exists reportes_reparto_admin on public.reportes_reparto;
+create policy reportes_reparto_admin on public.reportes_reparto for select to authenticated using (public.es_admin());
+
+-- Los números con los que entran los repartidores: el de cada servicio aliado
+create or replace function public.numeros_repartidor() returns text[] language sql immutable as $$
+  select array['924666206', '994323818']
+$$;
+create or replace function public.aliado_de_numero(p_cel text) returns text language sql immutable as $$
+  select case right(regexp_replace(coalesce(p_cel,''), '\D', '', 'g'), 9) when '924666206' then 'nodo' when '994323818' then 'deliboy' else '' end
+$$;
+create unique index if not exists profiles_repartidor_celular_unico on public.profiles (phone) where role = 'repartidor';
+
+-- Alta: el repartidor se registra con rol «repartidor» y su aliado; queda «en revisión» hasta que el supervisor lo apruebe
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  m jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  v_role text := case when m->>'role' in ('mamita','repartidor') then m->>'role' else 'comensal' end;
+  v_cel text := right(regexp_replace(coalesce(m->>'phone',''), '\D', '', 'g'), 9);
+begin
+  -- v7.0: el repartidor entra con el número de su servicio (Nodo Delivery o DeliBoy); otro número no puede ser repartidor
+  if v_role = 'repartidor' and v_cel not in (select unnest(public.numeros_repartidor())) then raise exception 'REPARTIDOR_NUMERO_NO_AUTORIZADO'; end if;
+  insert into public.profiles (
+    id, role, full_name, email, phone, zone, address,
+    allergies, other_allergies, preferences, avoid_foods,
+    public_zone_label, bio, home_description, show_home, yape_name, yape_phone, estado_cuenta, aliado, placa
+  ) values (
+    new.id, v_role,
+    coalesce(m->>'full_name',''), coalesce(new.email,''), case when v_role = 'repartidor' then v_cel else coalesce(m->>'phone','') end, coalesce(m->>'zone',''), coalesce(m->>'address',''),
+    coalesce(array(select jsonb_array_elements_text(coalesce(m->'allergies','[]'::jsonb))), '{}'),
+    coalesce(m->>'other_allergies',''), coalesce(m->>'preferences',''), coalesce(m->>'avoid_foods',''),
+    coalesce(m->>'public_zone_label',''), coalesce(m->>'bio',''), coalesce(m->>'home_description',''),
+    coalesce((m->>'show_home')::boolean, false), coalesce(m->>'yape_name',''), coalesce(m->>'yape_phone',''),
+    case v_role when 'mamita' then 'en_registro' when 'repartidor' then 'en_revision' else 'activa' end,
+    '',  -- el repartidor elige su servicio después de ingresar
+    case when v_role = 'repartidor' then left(upper(trim(coalesce(m->>'placa',''))), 10) else '' end
+  )
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+-- Nadie cambia su propio rol ni su aliado desde el perfil
+create or replace function public.proteger_rol_aliado() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  -- (desde el editor SQL del equipo, sin sesión, sí se puede)
+  if current_user in ('authenticated','anon') and not public.es_admin() and (new.role is distinct from old.role or new.aliado is distinct from old.aliado) then
+    new.role := old.role; new.aliado := old.aliado;
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_proteger_rol_aliado on public.profiles;
+create trigger profiles_proteger_rol_aliado before update on public.profiles for each row execute function public.proteger_rol_aliado();
+
+-- Repartidor activo que llama (o error)
+create or replace function public.repartidor_yo() returns public.profiles
+language plpgsql stable security definer set search_path = public as $$
+declare v public.profiles%rowtype;
+begin
+  select * into v from public.profiles where id = auth.uid();
+  if not found or v.role <> 'repartidor' then raise exception 'SOLO_REPARTIDOR'; end if;
+  if v.estado_cuenta <> 'activa' then raise exception 'REPARTIDOR_NO_ACTIVO'; end if;
+  return v;
+end $$;
+revoke all on function public.repartidor_yo() from public, anon;
+
+-- Seudónimo de la mamá para el repartidor: «Mamá Juana M.»
+create or replace function public.seudonimo_mamita(p_nombre text) returns text language sql immutable as $$
+  select 'Mamá ' || split_part(trim(p_nombre), ' ', 1)
+         || case when split_part(trim(p_nombre), ' ', 2) <> '' then ' ' || left(split_part(trim(p_nombre), ' ', 2), 1) || '.' else '' end
+$$;
+
+-- ¿Entregado a tiempo? (entre 12:30 y 1:30 p. m., hora de Perú)
+create or replace function public.entrega_a_tiempo(p_hora timestamptz) returns boolean language sql immutable as $$
+  select p_hora is not null and (p_hora at time zone 'America/Lima')::time between time '12:30' and time '13:30'
+$$;
+
+-- PESTAÑA 1 · Pedidos listos de MI aliado que nadie tomó (sin teléfono ni dirección del comensal)
+create or replace function public.repartidor_pedidos_listos() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles;
+begin
+  yo := public.repartidor_yo();
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', o.id, 'code', o.code, 'estado', o.status, 'puede_tomar', o.status = 'listo',
+      'mamita', public.seudonimo_mamita(o.mamita_name),
+      'zona_recojo', coalesce(nullif(m.public_zone_label, ''), m.zone),
+      'zona_comensal', o.delivery_zona, 'zona_comensal_texto', coalesce(nullif(c.zone, ''), ''),
+      'tramo', o.tramo, 'tarifa', o.tarifa_delivery, 'hora_limite', '12:30 a 1:30 p. m.',
+      'platos', (select coalesce(sum(qty), 0) from public.order_items where order_id = o.id),
+      'listo_at', o.hora_listo,
+      -- RUTA PREVIA (aproximada: sin la dirección exacta del comensal hasta tomar el pedido)
+      'km', public.km_aprox(coalesce(m.home_lat, m.lat), coalesce(m.home_lng, m.lng), o.delivery_lat, o.delivery_lng),
+      'cocina_aprox', case when coalesce(m.home_lat, m.lat) is not null then jsonb_build_object('lat', round(coalesce(m.home_lat, m.lat)::numeric, 3), 'lng', round(coalesce(m.home_lng, m.lng)::numeric, 3)) end,
+      'destino_aprox', case when o.delivery_lat is not null then jsonb_build_object('lat', round(o.delivery_lat::numeric, 2), 'lng', round(o.delivery_lng::numeric, 2)) end
+    ) order by (o.status = 'listo') desc, o.created_at)
+    from public.orders o join public.profiles m on m.id = o.mamita_id left join public.profiles c on c.id = o.comensal_id
+    where o.status in ('aceptado','preparando','listo') and o.mode = 'delivery' and o.repartidor_id is null and o.delivery_aliado = yo.aliado
+  ), '[]'::jsonb);
+end $$;
+
+-- «Tomar pedido»: lo asigna a este repartidor (solo uno a la vez; nadie más lo ve)
+create or replace function public.repartidor_tomar(p_order uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles; v public.orders%rowtype;
+begin
+  yo := public.repartidor_yo();
+  if exists (select 1 from public.orders where repartidor_id = yo.id and status in ('listo','en_camino')) then raise exception 'YA_TIENES_PEDIDO'; end if;
+  select * into v from public.orders where id = p_order for update;
+  if not found then raise exception 'PEDIDO_NO_EXISTE'; end if;
+  if v.repartidor_id is not null then raise exception 'PEDIDO_YA_TOMADO'; end if;
+  if v.status <> 'listo' or v.mode <> 'delivery' or v.delivery_aliado <> yo.aliado then raise exception 'PEDIDO_NO_DISPONIBLE'; end if;
+  update public.orders set repartidor_id = yo.id, repartidor_nombre = yo.full_name, tomado_at = now() where id = p_order;
+  perform public.notify(v.mamita_id, '🛵 Un repartidor va por tu pedido', yo.full_name || ' (' || case yo.aliado when 'nodo' then 'Nodo Delivery' else 'DeliBoy' end || ') recogerá el pedido ' || v.code || '.', p_order, 'repartidor_tomo');
+end $$;
+
+-- PESTAÑA 2 · Mi pedido en ruta: aquí sí van la dirección y el teléfono del comensal (solo mientras esté activo)
+create or replace function public.repartidor_mi_ruta() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles;
+begin
+  yo := public.repartidor_yo();
+  return (
+    select jsonb_build_object(
+      'id', o.id, 'code', o.code, 'status', o.status, 'mamita', public.seudonimo_mamita(o.mamita_name),
+      'mamita_direccion', m.address, 'mamita_telefono', m.phone, 'zona_recojo', coalesce(nullif(m.public_zone_label, ''), m.zone),
+      'cocina_lat', coalesce(m.home_lat, m.lat), 'cocina_lng', coalesce(m.home_lng, m.lng),
+      'comensal', split_part(o.receiver_name, ' ', 1), 'comensal_telefono', o.receiver_phone, 'comensal_direccion', o.delivery_address,
+      'comensal_lat', o.delivery_lat, 'comensal_lng', o.delivery_lng, 'zona_comensal', o.delivery_zona, 'notas', o.notes,
+      'tramo', o.tramo, 'tarifa', o.tarifa_delivery, 'tomado_at', o.tomado_at, 'hora_recojo', o.hora_recojo,
+      'platos', (select coalesce(sum(qty), 0) from public.order_items where order_id = o.id))
+    from public.orders o join public.profiles m on m.id = o.mamita_id
+    where o.repartidor_id = yo.id and o.status in ('listo','en_camino')
+    order by o.tomado_at desc limit 1);
+end $$;
+
+-- Ubicación válida {lat, lng} (o null si el celular no la dio)
+create or replace function public.ubicacion_json(p_lat double precision, p_lng double precision) returns jsonb language sql immutable as $$
+  select case when p_lat between -90 and 90 and p_lng between -180 and 180 then jsonb_build_object('lat', round(p_lat::numeric, 6), 'lng', round(p_lng::numeric, 6)) end
+$$;
+
+-- «Recogí»: hora + ubicación, En camino, aviso de salida al comensal (una sola vez)
+create or replace function public.repartidor_recogi(p_order uuid, p_lat double precision default null, p_lng double precision default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles; v public.orders%rowtype;
+begin
+  yo := public.repartidor_yo();
+  select * into v from public.orders where id = p_order for update;
+  if not found or v.repartidor_id is distinct from yo.id then raise exception 'NO_ES_TU_PEDIDO'; end if;
+  if v.status <> 'listo' then raise exception 'TRANSICION_NO_PERMITIDA'; end if;
+  update public.orders set status = 'en_camino', hora_recojo = now(), ubicacion_recojo = public.ubicacion_json(p_lat, p_lng),
+         history = history || jsonb_build_array(jsonb_build_object('status', 'en_camino', 'at', now(), 'reason', 'Recogido por ' || yo.full_name)),
+         aviso_salida_at = coalesce(aviso_salida_at, now())
+   where id = p_order;
+  if v.aviso_salida_at is null then
+    perform public.notify(v.comensal_id, '🛵 ¡Tu pedido ya salió! · ' || v.code,
+      yo.full_name || ' (' || case yo.aliado when 'nodo' then 'Nodo Delivery' else 'DeliBoy' end || ') ya recogió tu pedido de ' || v.mamita_name || '. Llega dentro de su horario de entrega' || public.ventana_entrega_pedido(p_order) || '.',
+      p_order, 'estado_en_camino');
+    perform public.notify(v.mamita_id, '🛵 El repartidor recogió el pedido', yo.full_name || ' ya va en camino con el pedido ' || v.code || '.', p_order, 'repartidor_recogio');
+  end if;
+end $$;
+
+-- «Entregué»: hora + ubicación, Entregado (comisión 15 %, monedas y calificación). Solo después de «Recogí».
+create or replace function public.repartidor_entregue(p_order uuid, p_lat double precision default null, p_lng double precision default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles; v public.orders%rowtype;
+begin
+  yo := public.repartidor_yo();
+  select * into v from public.orders where id = p_order for update;
+  if not found or v.repartidor_id is distinct from yo.id then raise exception 'NO_ES_TU_PEDIDO'; end if;
+  if v.status <> 'en_camino' or v.hora_recojo is null then raise exception 'PRIMERO_RECOGI'; end if;
+  update public.orders set status = 'entregado', hora_entrega = now(), ubicacion_entrega = public.ubicacion_json(p_lat, p_lng),
+         history = history || jsonb_build_array(jsonb_build_object('status', 'entregado', 'at', now(), 'reason', 'Entregado por ' || yo.full_name)),
+         comision = round(subtotal * coalesce((select comision_pct from public.app_config where id = 1), 15) / 100, 2)
+   where id = p_order;
+  perform public.abonar_monedas_pedido(p_order);
+  perform public.notify(v.comensal_id, '🎉 ¡Pedido entregado! · ' || v.code, '¡Buen provecho! Cuéntanos qué tal estuvo: califica a ' || v.mamita_name || '.', p_order, 'estado_entregado');
+  perform public.notify(v.mamita_id, '✅ Pedido entregado', yo.full_name || ' entregó el pedido ' || v.code || '.', p_order, 'repartidor_entrego');
+end $$;
+
+-- La mamita ya no marca «En camino» / «Entregado» cuando un repartidor tomó el pedido
+create or replace function public.solo_repartidor_mueve() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.repartidor_id is not null and new.status is distinct from old.status and new.status in ('en_camino','entregado')
+     and auth.uid() is distinct from new.repartidor_id and not public.es_admin() and auth.uid() is not null then
+    raise exception 'LO_LLEVA_EL_REPARTIDOR';
+  end if;
+  return new;
+end $$;
+drop trigger if exists orders_solo_repartidor_mueve on public.orders;
+create trigger orders_solo_repartidor_mueve before update of status on public.orders for each row execute function public.solo_repartidor_mueve();
+
+-- Cuando la mamita marca «Listo para recoger» un delivery de aliado: aviso a los repartidores activos de ese aliado
+create or replace function public.avisar_repartidores() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare r record;
+begin
+  -- al confirmarse (aceptado): «Pedido con delivery en camino a prepararse» (aún no se puede recoger)
+  if new.status = 'aceptado' and old.status is distinct from 'aceptado' and new.mode = 'delivery' and new.delivery_aliado <> '' then
+    for r in select id from public.profiles where role = 'repartidor' and estado_cuenta = 'activa' and aliado = new.delivery_aliado loop
+      perform public.notify(r.id, '🍳 Pedido con delivery en camino a prepararse', new.code || ' · ' || public.seudonimo_mamita(new.mamita_name) || ' · aún no se puede recoger', new.id, 'pedido_preparandose');
+    end loop;
+  end if;
+  if new.status = 'listo' and old.status is distinct from 'listo' and new.mode = 'delivery' and new.delivery_aliado <> '' and new.repartidor_id is null then
+    for r in select id from public.profiles where role = 'repartidor' and estado_cuenta = 'activa' and aliado = new.delivery_aliado loop
+      perform public.notify(r.id, '📦 Pedido listo para recoger', new.code || ' · ' || public.seudonimo_mamita(new.mamita_name) || ' · tarifa S/ ' || to_char(new.tarifa_delivery, 'FM990.00'), new.id, 'pedido_listo');
+    end loop;
+  end if;
+  return new;
+end $$;
+drop trigger if exists orders_avisar_repartidores on public.orders;
+create trigger orders_avisar_repartidores after update of status on public.orders for each row execute function public.avisar_repartidores();
+
+-- «Reportar problema»: alerta al equipo
+create or replace function public.repartidor_reportar(p_order uuid, p_motivo text, p_nota text default '') returns void
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles; v public.orders%rowtype; r record;
+begin
+  yo := public.repartidor_yo();
+  select * into v from public.orders where id = p_order;
+  if not found or v.repartidor_id is distinct from yo.id then raise exception 'NO_ES_TU_PEDIDO'; end if;
+  if p_motivo not in ('no_responde','direccion_incorrecta','no_esta_listo','otro') then raise exception 'MOTIVO_INVALIDO'; end if;
+  insert into public.reportes_reparto(order_id, repartidor_id, motivo, nota) values (p_order, yo.id, p_motivo, left(trim(coalesce(p_nota,'')), 300));
+  for r in select id from public.profiles where role = 'admin' loop
+    perform public.notify(r.id, '⚠️ Problema en un delivery · ' || v.code,
+      yo.full_name || ': ' || case p_motivo when 'no_responde' then 'el comensal no responde' when 'direccion_incorrecta' then 'la dirección es incorrecta' when 'no_esta_listo' then 'el pedido no está listo' else 'otro problema' end
+      || coalesce(nullif(' · ' || left(trim(coalesce(p_nota,'')), 120), ' · '), ''), p_order, 'reporte_reparto');
+  end loop;
+end $$;
+
+-- PESTAÑA 3 · Historial (día y semana): hora de recojo, de entrega, tarifa y si fue a tiempo
+create or replace function public.repartidor_historial(p_dias int default 7) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles;
+begin
+  yo := public.repartidor_yo();
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', o.id, 'code', o.code, 'mamita', public.seudonimo_mamita(o.mamita_name), 'zona_comensal', o.delivery_zona,
+             'hora_recojo', o.hora_recojo, 'hora_entrega', o.hora_entrega, 'tarifa', o.tarifa_delivery, 'tramo', o.tramo,
+             'a_tiempo', public.entrega_a_tiempo(o.hora_entrega)) order by o.hora_entrega desc)
+    from public.orders o
+    where o.repartidor_id = yo.id and o.status = 'entregado' and o.hora_entrega >= now() - make_interval(days => greatest(1, least(coalesce(p_dias, 7), 60)))
+  ), '[]'::jsonb);
+end $$;
+
+-- PESTAÑA 4 · Mi cuenta: total de tarifas y puntualidad
+create or replace function public.repartidor_resumen() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles;
+begin
+  yo := public.repartidor_yo();
+  return (select jsonb_build_object('entregas', count(*), 'total_tarifas', coalesce(sum(o.tarifa_delivery), 0),
+            'a_tiempo', count(*) filter (where public.entrega_a_tiempo(o.hora_entrega)),
+            'puntualidad', case when count(*) = 0 then null else round(100.0 * count(*) filter (where public.entrega_a_tiempo(o.hora_entrega)) / count(*)) end)
+          from public.orders o where o.repartidor_id = yo.id and o.status = 'entregado');
+end $$;
+
+-- Supervisor: repartidores (aprobar / suspender) con sus números, y los reportes
+create or replace function public.admin_repartidores() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  return jsonb_build_object(
+    'repartidores', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'full_name', p.full_name, 'phone', p.phone, 'aliado', p.aliado, 'placa', p.placa,
+        'estado_cuenta', p.estado_cuenta, 'created_at', p.created_at,
+        'entregas', (select count(*) from public.orders o where o.repartidor_id = p.id and o.status = 'entregado'),
+        'a_tiempo', (select count(*) from public.orders o where o.repartidor_id = p.id and o.status = 'entregado' and public.entrega_a_tiempo(o.hora_entrega)),
+        'tarifas', (select coalesce(sum(o.tarifa_delivery), 0) from public.orders o where o.repartidor_id = p.id and o.status = 'entregado'),
+        'activo', (select o.code from public.orders o where o.repartidor_id = p.id and o.status in ('listo','en_camino') limit 1)
+      ) order by p.created_at desc) from public.profiles p where p.role = 'repartidor'), '[]'::jsonb),
+    'reportes', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'code', o.code, 'motivo', r.motivo, 'nota', r.nota, 'resuelto', r.resuelto,
+        'repartidor', coalesce(p.full_name, ''), 'created_at', r.created_at) order by r.created_at desc)
+      from public.reportes_reparto r join public.orders o on o.id = r.order_id left join public.profiles p on p.id = r.repartidor_id), '[]'::jsonb),
+    'entregas_aliados', (select count(*) from public.orders where status = 'entregado' and hora_entrega is not null),
+    'entregas_a_tiempo', (select count(*) from public.orders where status = 'entregado' and public.entrega_a_tiempo(hora_entrega)));
+end $$;
+
+create or replace function public.admin_repartidor_estado(p_id uuid, p_estado text, p_nota text default '') returns void
+language plpgsql security definer set search_path = public as $$
+declare v public.profiles%rowtype; v_nota text := left(trim(coalesce(p_nota,'')), 300);
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  select * into v from public.profiles where id = p_id and role = 'repartidor' for update;
+  if not found then raise exception 'CUENTA_NO_EXISTE'; end if;
+  if p_estado not in ('activa','suspendida') then raise exception 'ESTADO_INVALIDO'; end if;
+  if p_estado = 'suspendida' and length(v_nota) < 5 then raise exception 'FALTA_MOTIVO'; end if;
+  update public.profiles set estado_cuenta = p_estado, revision_nota = case when p_estado = 'activa' then '' else v_nota end where id = p_id;
+  perform public.log_admin(case when p_estado = 'activa' then 'aprobar_repartidor' else 'suspender_cuenta' end, v.full_name || ' (repartidor)',
+                           jsonb_build_object('antes', v.estado_cuenta, 'ahora', p_estado, 'nota', v_nota));
+  perform public.notify(p_id, case when p_estado = 'activa' then '🛵 ¡Tu cuenta de repartidor está activa!' else 'Tu cuenta fue suspendida' end,
+                        case when p_estado = 'activa' then 'Ya puedes tomar pedidos listos para recoger.' else v_nota end, null, 'cuenta_' || p_estado);
+end $$;
+
+create or replace function public.admin_reporte_resuelto(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.es_admin() then raise exception 'SOLO_ADMIN'; end if;
+  update public.reportes_reparto set resuelto = true where id = p_id;
+end $$;
+
+revoke all on function public.repartidor_pedidos_listos() from public, anon;
+revoke all on function public.repartidor_tomar(uuid) from public, anon;
+revoke all on function public.repartidor_mi_ruta() from public, anon;
+revoke all on function public.repartidor_recogi(uuid, double precision, double precision) from public, anon;
+revoke all on function public.repartidor_entregue(uuid, double precision, double precision) from public, anon;
+revoke all on function public.repartidor_reportar(uuid, text, text) from public, anon;
+revoke all on function public.repartidor_historial(int) from public, anon;
+revoke all on function public.repartidor_resumen() from public, anon;
+revoke all on function public.admin_repartidores() from public, anon;
+revoke all on function public.admin_repartidor_estado(uuid, text, text) from public, anon;
+revoke all on function public.admin_reporte_resuelto(bigint) from public, anon;
+grant execute on function public.repartidor_pedidos_listos() to authenticated;
+grant execute on function public.repartidor_tomar(uuid) to authenticated;
+grant execute on function public.repartidor_mi_ruta() to authenticated;
+grant execute on function public.repartidor_recogi(uuid, double precision, double precision) to authenticated;
+grant execute on function public.repartidor_entregue(uuid, double precision, double precision) to authenticated;
+grant execute on function public.repartidor_reportar(uuid, text, text) to authenticated;
+grant execute on function public.repartidor_historial(int) to authenticated;
+grant execute on function public.repartidor_resumen() to authenticated;
+grant execute on function public.admin_repartidores() to authenticated;
+grant execute on function public.admin_repartidor_estado(uuid, text, text) to authenticated;
+grant execute on function public.admin_reporte_resuelto(bigint) to authenticated;
+
+-- =====================================================================
+-- v7.0 · FLUJO «COMER EN CASA DE LA MAMÁ» (sin delivery) y tipo de entrega
+--  · tipo_entrega = 'delivery' | 'casa' | 'recojo' (se calcula solo desde la modalidad; nunca se desincroniza)
+--  · Sin repartidor, ni tramo, ni tarifa_delivery (0). No aparece en la app del repartidor.
+--  · Estados: Recibido → En preparación → «Listo, te esperamos» → Entregado (lo marca la MAMÁ al servirle).
+--  · hora_entrega se guarda sola al pasar a «Entregado» (también cuando la entrega la marca la mamá).
+-- =====================================================================
+alter table public.orders add column if not exists tipo_entrega text
+  generated always as (case mode when 'delivery' then 'delivery' when 'en_casa' then 'casa' else 'recojo' end) stored;
+
+create or replace function public.hora_entrega_auto() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.status = 'entregado' and old.status is distinct from 'entregado' and new.hora_entrega is null then
+    new.hora_entrega := now();
+  end if;
+  if new.mode <> 'delivery' then
+    new.tramo := null; new.tarifa_delivery := 0; new.repartidor_id := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists orders_hora_entrega_auto on public.orders;
+create trigger orders_hora_entrega_auto before update of status on public.orders for each row execute function public.hora_entrega_auto();
+
+
+-- v7.0 · mismos estados de siempre; «Comer en casa»: «Listo, te esperamos» con «Cómo llegar» y la mamá marca «Entregado» al servir
+create or replace function public.set_order_status(p_order uuid, p_status text, p_reason text default '')
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v  public.orders%rowtype;
+  ok boolean := false;
+  v_msg text;
+begin
+  select * into v from public.orders where id = p_order for update;
+  if not found then raise exception 'PEDIDO_NO_EXISTE'; end if;
+
+  if v.mamita_id = auth.uid() then
+    ok := (v.status = 'enviado'    and p_status in ('aceptado','rechazado'))
+       or (v.status = 'aceptado'   and p_status in ('preparando','rechazado'))
+       or (v.status = 'preparando' and (p_status = 'listo' or (v.mode = 'delivery' and p_status = 'en_camino')))
+       or (v.status = 'listo' and v.mode = 'delivery' and p_status = 'en_camino')
+       or (v.status = 'listo' and v.mode <> 'delivery' and p_status = 'entregado')
+       or (v.status = 'en_camino' and p_status = 'entregado');
+  elsif v.comensal_id = auth.uid() then
+    -- v5.0: el comensal puede cancelar mientras la mamita aún no empezó a cocinar
+    ok := v.status in ('reservado','enviado','aceptado') and p_status = 'cancelado';
+  end if;
+
+  if not ok then raise exception 'TRANSICION_NO_PERMITIDA'; end if;
+
+  update public.orders
+     set status = p_status,
+         history = history || jsonb_build_array(jsonb_build_object('status',p_status,'at',now(),'reason',coalesce(p_reason,''))),
+         pickup_address = case
+           when p_status = 'aceptado' and v.mode in ('recojo','en_casa')
+             then (select address from public.profiles where id = v.mamita_id)
+           else pickup_address end,
+         -- punto exacto de la cocina si la mamita lo marcó; si no, su zona aproximada
+         pickup_lat = case
+           when p_status = 'aceptado' and v.mode in ('recojo','en_casa')
+             then (select coalesce(home_lat, lat) from public.profiles where id = v.mamita_id)
+           else pickup_lat end,
+         pickup_lng = case
+           when p_status = 'aceptado' and v.mode in ('recojo','en_casa')
+             then (select coalesce(home_lng, lng) from public.profiles where id = v.mamita_id)
+           else pickup_lng end
+   where id = p_order;
+
+  v_msg := case p_status
+    when 'aceptado'   then '¡La mamita aceptó tu pedido! Ya verificó tu pago.'
+    when 'preparando' then 'Tu almuerzo se está preparando con mucho cariño.'
+    when 'listo'      then case when v.mode = 'en_casa' then '¡Listo, te esperamos! ' || v.mamita_name || ' ya tiene tu mesa servida. Toca «Cómo llegar» para ir a su casa.'
+                                when v.mode = 'delivery' and v.delivery_aliado <> '' then 'Tu pedido está listo, esperando repartidor 🛵. Te avisamos cuando lo recoja.'
+                                when v.mode = 'delivery' then 'Tu pedido está listo y en un ratito sale hacia tu dirección 🛵'
+                                else 'Tu pedido está listo para recojo.' end
+    when 'en_camino'  then 'Tu pedido de ' || v.mamita_name || ' ya salió. Llega dentro de su horario de entrega' || public.ventana_entrega_pedido(p_order) || '.'
+    when 'entregado'  then case when v.mode = 'en_casa' then '¡Buen provecho en casa de ' || v.mamita_name || '! Cuéntanos qué tal estuvo: ya puedes calificar.' else '¡Buen provecho! Cuéntanos qué tal estuvo.' end
+    when 'rechazado'  then 'La mamita no pudo aceptar tu pedido. ' || coalesce(p_reason,'')
+    else null end;
+
+  -- “Ya salió”: se avisa UNA sola vez por pedido y queda guardado en el pedido (se ve en Mis pedidos)
+  if p_status = 'en_camino' then
+    if v.aviso_salida_at is not null then v_msg := null; end if;
+    update public.orders set aviso_salida_at = coalesce(aviso_salida_at, now()) where id = p_order;
+  end if;
+  -- Pedido cancelado o rechazado: el cupón vuelve a estar disponible
+  if p_status in ('cancelado','rechazado') and v.coupon_id is not null then
+    update public.redemptions set status = 'activo', order_id = null, used_at = null where id = v.coupon_id and status = 'usado';
+  end if;
+  -- Entregado: monedas para el comensal y la mamita
+  if p_status = 'entregado' then
+    -- comisión de MAMAYS (con reglas v7 el disparador la pone en el 15 % de los platitos)
+    update public.orders set comision = least(subtotal, round(public.comision_plato() * (select coalesce(sum(qty), 0) from public.order_items where order_id = p_order), 2)) where id = p_order;
+    perform public.abonar_monedas_pedido(p_order);
+  end if;
+
+  if p_status = 'cancelado' then
+    if v.status in ('enviado','aceptado') then
+      perform public.notify(v.mamita_id, 'Pedido cancelado', v.comensal_name || ' canceló el pedido ' || v.code || '.'
+        || case when v.status = 'aceptado' then ' Aún no lo empezabas a cocinar. Si ya te pagó, devuélvele el pago, por favor.' else '' end, p_order);
+    end if;
+  elsif v_msg is not null then
+    perform public.notify(v.comensal_id,
+      case p_status
+        when 'aceptado'   then '✅ ¡Pedido aceptado! · '
+        when 'preparando' then '🍲 ¡Tu almuerzo se está cocinando! · '
+        when 'listo'      then case when v.mode = 'en_casa' then '🍽️ ¡Listo, te esperamos! · ' else '🔔 ¡Tu pedido está listo! · ' end
+        when 'en_camino'  then '🛵 ¡Tu pedido ya salió! · '
+        when 'entregado'  then '🎉 ¡Pedido entregado! · '
+        when 'rechazado'  then '😔 Pedido no aceptado · '
+        else '' end || v.code,
+      v_msg, p_order, 'estado_' || p_status);
+  end if;
+end $$;
+
+
+-- =====================================================================
+-- v7.0 · SINCRONIZACIÓN DEL ESTADO Y RUTA EN VIVO
+--  · Un solo campo «status» por pedido para comensal, mamá y repartidor.
+--  · hora_listo se guarda sola al marcar «Listo para recoger».
+--  · repartidor_posicion(): mientras va «En camino», la app del repartidor manda su ubicación;
+--    comensal y mamá ven en el mapa el tramo recorrido y el que falta.
+-- =====================================================================
+alter table public.orders add column if not exists hora_listo    timestamptz;
+alter table public.orders add column if not exists repartidor_lat double precision;
+alter table public.orders add column if not exists repartidor_lng double precision;
+alter table public.orders add column if not exists posicion_at   timestamptz;
+
+create or replace function public.hora_listo_auto() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.status = 'listo' and old.status is distinct from 'listo' then new.hora_listo := coalesce(new.hora_listo, now()); end if;
+  return new;
+end $$;
+drop trigger if exists orders_hora_listo_auto on public.orders;
+create trigger orders_hora_listo_auto before update of status on public.orders for each row execute function public.hora_listo_auto();
+
+create or replace function public.repartidor_posicion(p_lat double precision, p_lng double precision) returns void
+language plpgsql security definer set search_path = public as $$
+declare yo public.profiles;
+begin
+  yo := public.repartidor_yo();
+  if public.ubicacion_json(p_lat, p_lng) is null then raise exception 'UBICACION_INVALIDA'; end if;
+  update public.orders set repartidor_lat = p_lat, repartidor_lng = p_lng, posicion_at = now()
+   where repartidor_id = yo.id and status = 'en_camino';
+end $$;
+revoke all on function public.repartidor_posicion(double precision, double precision) from public, anon;
+grant execute on function public.repartidor_posicion(double precision, double precision) to authenticated;
+
+
+-- =====================================================================
+-- v7.0 · El repartidor entra con el número de su servicio y ELIGE su servicio (Nodo Delivery o DeliBoy).
+--  · Solo se puede elegir una vez (luego, solo el equipo lo cambia).
+--  · El número de Nodo solo puede elegir Nodo y el de DeliBoy solo DeliBoy.
+-- =====================================================================
+create or replace function public.repartidor_elegir_aliado(p_aliado text) returns text
+language plpgsql security definer set search_path = public as $$
+declare v public.profiles%rowtype; v_debe text;
+begin
+  select * into v from public.profiles where id = auth.uid() for update;
+  if not found or v.role <> 'repartidor' then raise exception 'SOLO_REPARTIDOR'; end if;
+  if p_aliado not in ('nodo','deliboy') then raise exception 'ALIADO_INVALIDO'; end if;
+  if v.aliado <> '' then
+    if v.aliado = p_aliado then return v.aliado; end if;
+    raise exception 'ALIADO_YA_ELEGIDO';
+  end if;
+  v_debe := public.aliado_de_numero(v.phone);
+  if v_debe <> '' and v_debe <> p_aliado then raise exception 'ALIADO_NO_CORRESPONDE:%', v_debe; end if;
+  update public.profiles set aliado = p_aliado where id = v.id;
+  return p_aliado;
+end $$;
+revoke all on function public.repartidor_elegir_aliado(text) from public, anon;
+grant execute on function public.repartidor_elegir_aliado(text) to authenticated;

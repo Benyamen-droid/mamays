@@ -19,7 +19,7 @@ export function IconoEtapa({ tipo, size = 44, anim = true, gris = false }: { tip
     case 'enviado': return ( // comanda escrita con lápiz
       <Svg {...P}>
         <rect x="12" y="8" width="34" height="46" rx="5" fill="#fff" stroke="#E2D6D0" strokeWidth="2" />
-        <rect x="12" y="8" width="34" height="10" rx="5" fill="#FE504F" /><rect x="12" y="13" width="34" height="5" fill="#FE504F" />
+        <rect x="12" y="8" width="34" height="10" rx="5" fill="#E8137A" /><rect x="12" y="13" width="34" height="5" fill="#E8137A" />
         <circle cx="29" cy="13" r="2.4" fill="#fff" />
         {[25, 32, 39].map((y, i) => <rect key={y} x="18" y={y} width={[20, 16, 12][i]} height="3" rx="1.5" fill="#D9CCC6" />)}
         <g className="ic-lapiz"><g transform="rotate(35 46 40)">
@@ -63,7 +63,7 @@ export function IconoEtapa({ tipo, size = 44, anim = true, gris = false }: { tip
       <Svg {...P}>
         <g className="ic-viento" stroke="#C9D6E3" strokeWidth="3" strokeLinecap="round"><path d="M2 30h9M0 38h8M4 46h7" /></g>
         <g className="ic-moto">
-          <rect x="14" y="18" width="17" height="15" rx="3" fill="#D33434" /><rect x="14" y="23" width="17" height="3" fill="#fff" opacity=".8" />
+          <rect x="14" y="18" width="17" height="15" rx="3" fill="#D80062" /><rect x="14" y="23" width="17" height="3" fill="#fff" opacity=".8" />
           <circle cx="40" cy="14" r="6.5" fill="#E8382F" /><path d="M41 12h6v4h-6z" fill="#2E2326" opacity=".85" />
           <path d="M34 21c3-1 7 0 8 4l2 9h-9z" fill="#F26B3A" /><path d="M35 34l-3 10" stroke="#2E2326" strokeWidth="4" strokeLinecap="round" />
           <path d="M12 44c0-5 4-9 9-9h17l9-13" fill="none" stroke="#E8382F" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
@@ -73,12 +73,12 @@ export function IconoEtapa({ tipo, size = 44, anim = true, gris = false }: { tip
       </Svg>)
     case 'llegada': return ( // casita con pin que rebota
       <Svg {...P}>
-        <ellipse className="ic-onda" cx="32" cy="58" rx="16" ry="4" fill="#FE504F" opacity=".35" style={{ transformOrigin: '32px 58px' }} />
+        <ellipse className="ic-onda" cx="32" cy="58" rx="16" ry="4" fill="#E8137A" opacity=".35" style={{ transformOrigin: '32px 58px' }} />
         <path d="M10 34L32 16l22 18v22H10Z" fill="#FFE3C2" /><path d="M6 36L32 14l26 22" fill="none" stroke="#C2452D" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
         <rect x="27" y="40" width="11" height="16" rx="2" fill="#8A5E33" /><circle cx="35" cy="48" r="1.2" fill="#F6C945" />
         <rect x="14" y="38" width="9" height="8" rx="1.5" fill="#8ED1F2" /><rect x="42" y="38" width="9" height="8" rx="1.5" fill="#8ED1F2" />
         <g className="ic-pin" style={{ transformOrigin: '32px 30px' }}>
-          <path d="M32 2c-7 0-12 5-12 12 0 9 12 18 12 18s12-9 12-18c0-7-5-12-12-12z" fill="#FE504F" /><circle cx="32" cy="14" r="5" fill="#fff" />
+          <path d="M32 2c-7 0-12 5-12 12 0 9 12 18 12 18s12-9 12-18c0-7-5-12-12-12z" fill="#E8137A" /><circle cx="32" cy="14" r="5" fill="#fff" />
         </g>
       </Svg>)
     case 'entregado': return ( // bolsa con comida, corazón y confeti
@@ -95,7 +95,7 @@ export function IconoEtapa({ tipo, size = 44, anim = true, gris = false }: { tip
     case 'rechazado': return (
       <Svg {...P}>
         <ellipse cx="32" cy="46" rx="26" ry="7" fill="#E9DFDA" /><ellipse cx="32" cy="44" rx="20" ry="4.5" fill="#fff" />
-        <circle cx="32" cy="24" r="16" fill="#FDE2E2" /><path d="M25 17l14 14M39 17L25 31" stroke="#D33434" strokeWidth="5" strokeLinecap="round" />
+        <circle cx="32" cy="24" r="16" fill="#FDE2E2" /><path d="M25 17l14 14M39 17L25 31" stroke="#D80062" strokeWidth="5" strokeLinecap="round" />
       </Svg>)
     case 'monedas': return (
       <Svg {...P}>
@@ -118,7 +118,7 @@ export function IconoEtapa({ tipo, size = 44, anim = true, gris = false }: { tip
     case 'premio': return (
       <Svg {...P}>
         <g className="ic-pop" style={{ transformOrigin: '32px 38px' }}>
-          <rect x="12" y="26" width="40" height="30" rx="4" fill="#FE504F" /><rect x="8" y="18" width="48" height="12" rx="3" fill="#FF7A6B" />
+          <rect x="12" y="26" width="40" height="30" rx="4" fill="#E8137A" /><rect x="8" y="18" width="48" height="12" rx="3" fill="#FF7A6B" />
           <rect x="28" y="18" width="8" height="38" fill="#F6C945" /><path d="M32 18c-6-10-16-6-10 0zM32 18c6-10 16-6 10 0z" fill="#F6C945" />
         </g>
       </Svg>)
@@ -128,14 +128,14 @@ export function IconoEtapa({ tipo, size = 44, anim = true, gris = false }: { tip
           <path d="M32 8c-10 0-16 8-16 18v10l-5 7h42l-5-7V26c0-10-6-18-16-18z" fill="#F6C945" /><path d="M22 24c1-6 5-9 9-10" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
           <circle cx="32" cy="50" r="5" fill="#E0A21A" /><circle cx="32" cy="7" r="3" fill="#E0A21A" />
         </g>
-        <path className="ic-brillo" d="M52 16q4 6 0 12M12 16q-4 6 0 12" fill="none" stroke="#FE504F" strokeWidth="2.5" strokeLinecap="round" />
+        <path className="ic-brillo" d="M52 16q4 6 0 12M12 16q-4 6 0 12" fill="none" stroke="#E8137A" strokeWidth="2.5" strokeLinecap="round" />
       </Svg>)
   }
 }
 
 /** Fondo de color suave de cada etapa (para la burbuja del ícono) */
 export const COLOR_ETAPA: Record<Etapa, string> = {
-  enviado: '#FFF1EC', aceptado: '#E6F7EE', preparando: '#FFF3E2', listo: '#EEF3F8', mesa: '#EEF7EA', en_camino: '#FFECEA', llegada: '#FFF0EA', entregado: '#FDEFF6',
+  enviado: '#FFF1EC', aceptado: '#E6F7EE', preparando: '#FFF3E2', listo: '#EEF3F8', mesa: '#EEF7EA', en_camino: '#FCE7F1', llegada: '#FCE7F1', entregado: '#FDEFF6',
   rechazado: '#FDE8E8', monedas: '#FFF7DC', tenedores: '#E8F5EE', comentario: '#EAF1FE', nuevo: '#FFF7DC', premio: '#FFF1EC', aviso: '#FFF7DC',
 }
 
@@ -145,13 +145,13 @@ export function etapaDeAviso(n: Pick<AppNotification, 'title' | 'body'> & { kind
   if (k === 'llegada') return 'llegada'
   if (k.startsWith('estado_')) {
     const s = k.slice(7) as OrderStatus
-    if (s === 'listo' && /mesa/i.test(n.title + n.body)) return 'mesa'
+    if (s === 'listo' && /mesa|te esperamos/i.test(n.title + n.body)) return 'mesa'
     return (['aceptado', 'preparando', 'listo', 'en_camino', 'entregado', 'rechazado'] as string[]).includes(s) ? (s as Etapa) : 'aviso'
   }
   const t = `${n.title} ${n.body}`.toLowerCase()
   if (/llegó/.test(t)) return 'llegada'
   if (/ya salió|en camino/.test(t)) return 'en_camino'
-  if (/mesa está lista/.test(t)) return 'mesa'
+  if (/mesa está lista|te esperamos/.test(t)) return 'mesa'
   if (/listo/.test(t)) return 'listo'
   if (/preparando|cocinando|preparación/.test(t)) return 'preparando'
   if (/aceptó|aceptado/.test(t)) return 'aceptado'
@@ -182,7 +182,7 @@ export function RepartidorMoto({ className = '', mensaje, abajo = false }: { cla
         <rect x="0" y="128" width="360" height="62" fill="#F2E6E1" />
         <g className="esc-pista" stroke="#fff" strokeWidth="5" strokeLinecap="round">{[0, 60, 120, 180, 240, 300, 360].map((x) => <path key={x} d={`M${x} 168h30`} />)}</g>
         {/* pin y bolsa del pedido */}
-        <g className="ic-pin" style={{ transformOrigin: '70px 110px' }}><path d="M70 66c-9 0-15 6-15 15 0 11 15 22 15 22s15-11 15-22c0-9-6-15-15-15z" fill="#FE504F" /><circle cx="70" cy="81" r="6" fill="#fff" /></g>
+        <g className="ic-pin" style={{ transformOrigin: '70px 110px' }}><path d="M70 66c-9 0-15 6-15 15 0 11 15 22 15 22s15-11 15-22c0-9-6-15-15-15z" fill="#E8137A" /><circle cx="70" cy="81" r="6" fill="#fff" /></g>
         <path d="M24 122 l6 -16 h34 l6 16 z" fill="#C98B4A" /><rect x="22" y="122" width="50" height="28" rx="3" fill="#D9A066" />
         <ellipse cx="38" cy="104" rx="6" ry="14" fill="#E9B65F" transform="rotate(-18 38 104)" /><path d="M50 98c4-8 12-6 12 0-4 2-8 2-12 0z" fill="#5FB06A" /><rect x="54" y="98" width="7" height="22" rx="3" fill="#7A321C" />
         {/* moto y repartidor */}

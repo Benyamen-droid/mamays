@@ -1,17 +1,18 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { ChefHat, ChevronDown, ChevronRight, Eye, EyeOff, MailCheck, UtensilsCrossed } from 'lucide-react'
+import { Bike, ChefHat, ChevronDown, ChevronRight, Eye, EyeOff, MailCheck, MessageSquareText, UtensilsCrossed } from 'lucide-react'
 import { Aguayo, Aji, Choclo, Cubiertos, Hoja } from '../../components/Decor'
 import { PHOTOS, photoUrl } from '../../data/realPhotos'
 import { api, mensajeError } from '../../data'
 import { useAuth, useToast } from '../../context/AppContext'
 import { ALERGENOS, ZONAS } from '../../lib/constants'
 import { inicioDe, type Role } from '../../lib/types'
-import { celularValido, correoDeCelular, correoParaIngresar, emailValido, primerNombre } from '../../lib/format'
+import { celularValido, correoDeCelular, emailValido, primerNombre } from '../../lib/format'
+import { ACCESOS_DEMO, entrarDemo, type AccesoDemo } from '../../lib/accesoDemo'
 import { BackButton, Button, CheckGrid, DemoBanner, DishPhoto, Eyebrow, Field, Logo } from '../../components/ui'
 
 const home = (r: Role) => inicioDe(r)
-const rolOk = (r?: string): Role => (r === 'mamita' ? 'mamita' : 'comensal')
+const rolOk = (r?: string): Role => (r === 'mamita' ? 'mamita' : r === 'repartidor' ? 'repartidor' : 'comensal')
 /** En el inicio de sesión también existe el acceso del administrador (no tiene registro) */
 const rolLogin = (r?: string): Role => (r === 'admin' ? 'admin' : rolOk(r))
 
@@ -53,10 +54,14 @@ export function Welcome() {
           <RoleCard to="/acceso/comensal" icon={<UtensilsCrossed size={24} />} title="Soy comensal" text="Quiero descubrir platitos caseros y disfrutar de un rico almuerzo" />
           <RoleCard to="/acceso/mamita" icon={<ChefHat size={24} />} title="Soy mamita" text="Quiero compartir mis platitos y ganar un dinerito desde casa" />
         </div>
+        <Link to="/acceso/repartidor" className="mt-3 flex items-center justify-center gap-2 rounded-[18px] border border-white/50 bg-white/10 py-3 text-[14px] font-extrabold" data-testid="soy-repartidor">
+          <Bike size={20} /> Soy repartidor aliado <ChevronRight size={18} />
+        </Link>
 
         <p className="mt-8 text-center font-serif text-[15px] italic text-white/90">
           “Cada platito tiene una historia y cada sabor nos acerca a casa”.
         </p>
+        {api.mode === 'demo' && <AccesosDemo />}
         <Link to="/ingresar/admin" className="mt-6 block text-center text-[12px] font-semibold text-white/75 underline">Acceso para el administrador</Link>
       </div>
       <Aguayo alto={14} />
@@ -125,11 +130,12 @@ export function Login() {
     e.preventDefault()
     setErr('')
     // la mamita puede ingresar con su celular (o con el correo con el que se registró antes)
-    const conCelular = rol === 'mamita' && !email.includes('@')
+    const conCelular = (rol === 'mamita' || rol === 'repartidor') && !email.includes('@')
     if (conCelular ? !celularValido(email) : !emailValido(email)) return setErr(conCelular ? 'Escribe tu celular de 9 dígitos (empieza en 9).' : 'Escribe un correo válido.')
     setBusy(true)
     try {
-      const p = await api.signIn(rol === 'mamita' ? correoParaIngresar(email) : email, pass)
+      // con celular: sirve para las mamás registradas con celular Y para las que se registraron con su correo
+      const p = conCelular ? await api.ingresarConCelular(email, pass) : await api.signIn(email, pass)
       setProfile(p)
       toast(`¡Qué alegría tenerte de vuelta, ${primerNombre(p.full_name)}!`)
       if (p.role !== rol) toast(`Esta cuenta es de ${p.role}; te llevamos a su espacio.`, 'info')
@@ -145,8 +151,8 @@ export function Login() {
       <Eyebrow>{rol === 'admin' ? 'Administrador de MAMAYS' : `Tu espacio de ${rol}`}</Eyebrow>
       <h1 className="mt-2 font-serif text-[32px] font-bold leading-tight">{rol === 'admin' ? 'Panel de ventas' : 'Hola de nuevo'}</h1>
       <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
-        {rol === 'mamita' ? (
-          <Field label="Tu celular" hint="El número con el que te registraste">
+        {rol === 'mamita' || rol === 'repartidor' ? (
+          <Field label={rol === 'repartidor' ? 'Número de tu servicio' : 'Tu celular'} hint={rol === 'repartidor' ? 'Nodo Delivery: 924 666 206 · DeliBoy: 994 323 818' : 'El número con el que te registraste'}>
             <input className="field-input" inputMode="tel" autoComplete="tel" placeholder="9XX XXX XXX" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="login-celular" />
           </Field>
         ) : (
@@ -190,12 +196,32 @@ export function ForgotPassword() {
   const [wa, setWa] = useState('')
   const [codigo, setCodigo] = useState('')
   const [nueva, setNueva] = useState('')
+  const [pistaCorreo, setPistaCorreo] = useState('')
+  const [porSms, setPorSms] = useState(false)
+  const esCel = !email.includes('@') && celularValido(email)
   async function submit(e: FormEvent) {
     e.preventDefault()
-    // las mamás que se registraron con su celular: el equipo MAMAYS les ayuda por WhatsApp
-    if (!email.includes('@') && celularValido(email)) {
-      setCelular(true)
-      api.contacto().then((c) => setWa(c.whatsapp)).catch(() => {})
+    // Con el correo gratuito de Supabase los mensajes solo llegan al equipo del proyecto (y ~2 por hora):
+    // mientras no haya un servidor de correo propio (config.js → recuperarPorCorreo), el equipo ayuda por WhatsApp.
+    const porCorreo = api.mode === 'demo' || window.MAMAYS_CONFIG?.recuperarPorCorreo === true
+    const ayudaWhatsApp = () => { setCelular(true); api.contacto().then((c) => setWa(c.whatsapp)).catch(() => {}) }
+    if (!porCorreo && emailValido(email)) return ayudaWhatsApp()
+    // mamita con su celular: si se registró con su correo, el código le llega a SU correo;
+    // si su cuenta es solo de celular, el equipo MAMAYS le ayuda por WhatsApp
+    if (esCel) {
+      setBusy(true); setErr('')
+      try {
+        // 1) código por SMS a su celular
+        const sms = await api.enviarCodigoSms(email)
+        if (sms === 'enviado') { setPorSms(true); setSent(true); return }
+        // 2) si aún no hay servicio de SMS (o su celular no está en su cuenta): código a su correo (si tiene) o ayuda por WhatsApp
+        setPorSms(false)
+        if (!porCorreo) return ayudaWhatsApp()
+        const r = await api.recuperarPorCelular(email)
+        if (r.modo === 'whatsapp') return ayudaWhatsApp()
+        if (r.modo === 'no_existe') return setErr('No encontramos una mamita con ese celular. Revisa el número.')
+        setPistaCorreo(r.pista ?? ''); setSent(true)
+      } catch (e) { setErr(mensajeError(e)) } finally { setBusy(false) }
       return
     }
     if (!emailValido(email)) return setErr('Escribe tu correo (o tu celular si eres mamita).')
@@ -209,7 +235,9 @@ export function ForgotPassword() {
     if (nueva.length < 6) return setErr('La nueva contraseña necesita mínimo 6 caracteres.')
     setBusy(true)
     try {
-      await api.verificarCodigoRecuperacion(email, codigo)
+      if (esCel && porSms) await api.verificarCodigoSms(email, codigo)
+      else if (esCel) await api.verificarCodigoCelular(email, codigo)
+      else await api.verificarCodigoRecuperacion(email, codigo)
       const p = await api.cambiarContrasena(nueva)
       setProfile(p)
       toast('¡Listo! Ya tienes tu nueva contraseña.')
@@ -230,10 +258,12 @@ export function ForgotPassword() {
       ) : sent ? (
         <form onSubmit={guardar} className="mt-6 space-y-4" noValidate data-testid="recuperar-codigo">
           <div className="rounded-2xl bg-[#e8f5ee] p-4 text-sm text-cafe">
-            <MailCheck className="mb-2 text-ok" /> Te enviamos un correo a <b>{email}</b>. Copia aquí el <b>código de 6 números</b> que trae.
+            {porSms ? <><MessageSquareText className="mb-2 text-ok" /> Te enviamos un <b>SMS</b> a tu celular <b>{email.replace(/\D/g, '').slice(-9).replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3')}</b>. Escribe aquí el <b>código de 6 números</b> que te llegó.</> : <>
+            <MailCheck className="mb-2 text-ok" /> Te enviamos un correo a <b>{esCel ? pistaCorreo : email}</b>{esCel ? ' (el correo con el que te registraste)' : ''}. Copia aquí el <b>código de 6 números</b> que trae.
+            </>}
             {api.mode === 'demo' && <div className="mt-2">(Modo demo: el código es <b>123456</b>.)</div>}
           </div>
-          <Field label="Código del correo">
+          <Field label={porSms ? 'Código del SMS' : 'Código del correo'}>
             <input className="field-input text-center font-mono text-2xl tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={codigo} onChange={(e) => setCodigo(e.target.value)} data-testid="codigo" />
           </Field>
           <Field label="Nueva contraseña" hint="Mínimo 6 caracteres">
@@ -241,11 +271,11 @@ export function ForgotPassword() {
           </Field>
           {err && <p className="rounded-xl bg-[#fde8e8] px-3 py-2 text-sm font-semibold text-[#a32020]" role="alert">{err}</p>}
           <Button type="submit" loading={busy}>Guardar nueva contraseña</Button>
-          <button type="button" className="w-full text-sm font-semibold text-guinda" onClick={() => { setSent(false); setCodigo('') }}>¿No llegó? Enviar otro correo</button>
+          <button type="button" className="w-full text-sm font-semibold text-guinda" onClick={() => { setSent(false); setCodigo('') }}>{porSms ? '¿No llegó? Enviar otro SMS' : '¿No llegó? Enviar otro correo'}</button>
         </form>
       ) : (
         <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
-          <p className="text-gris">Escribe tu correo y te enviaremos un código para crear una nueva. Si eres mamita y entras con tu celular, escribe tu celular.</p>
+          <p className="text-gris">Escribe tu correo y te enviaremos un código para crear una nueva. Si eres mamita, escribe tu <b>celular</b>: el código te llega por <b>SMS</b>.</p>
           <Field label="Correo o celular" error={err}>
             <input className="field-input" type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="recuperar-dato" />
           </Field>
@@ -298,7 +328,7 @@ export function Register() {
   const [f, setF] = useState({
     full_name: '', email: '', password: '', phone: '', zone: 'Puno Centro', address: '',
     allergies: [] as string[], other_allergies: '', preferences: '', avoid_foods: '',
-    public_zone_label: '', bio: '', home_description: '', show_home: false, yape_name: '', yape_phone: '',
+    public_zone_label: '', bio: '', home_description: '', show_home: false, yape_name: '', yape_phone: '', birth_date: '',
   })
   const [more, setMore] = useState(false)
   const [errs, setErrs] = useState<Record<string, string>>({})
@@ -310,14 +340,14 @@ export function Register() {
     const e: Record<string, string> = {}
     if (f.full_name.trim().split(/\s+/).length < 2) e.full_name = 'Escribe tu nombre y apellido.'
     if (rol !== 'mamita' && !emailValido(f.email)) e.email = 'Correo no válido.'
+    if (rol === 'mamita' && f.email.trim() && !emailValido(f.email)) e.email = 'Revisa tu Gmail (ej. maria@gmail.com) o déjalo vacío.'
     if (f.password.length < 6) e.password = 'Mínimo 6 caracteres.'
     if (!celularValido(f.phone)) e.phone = 'Celular de 9 dígitos que empiece en 9.'
     if (f.address.trim().length < 5) e.address = rol === 'mamita' ? 'Necesaria para coordinar recojos (no se muestra).' : 'Necesaria para tus deliverys.'
     if (rol === 'comensal' && f.allergies.length === 0) e.allergies = 'Marca tus alergias o elige “Ninguna”. Así te avisamos si un plato no es para ti.'
     if (rol === 'mamita') {
       if (f.public_zone_label.trim().length < 4) e.public_zone_label = 'Ej. “A dos cuadras del mercado Bellavista”.'
-      if (f.yape_name.trim().length < 3) e.yape_name = 'Nombre que aparece en tu Yape.'
-      if (!celularValido(f.yape_phone)) e.yape_phone = 'Número de Yape de 9 dígitos.'
+      if (f.birth_date && !(f.birth_date >= '1920-01-01' && f.birth_date <= '2010-12-31')) e.birth_date = 'Revisa tu fecha de nacimiento.'
     }
     setErrs(e)
     return Object.keys(e).length === 0
@@ -328,24 +358,27 @@ export function Register() {
     if (!validate()) { toast('Revisa los campos marcados', 'error'); return }
     setBusy(true)
     try {
-      const { password, email, ...rest } = f
+      const { password, email, birth_date, ...rest } = f
       const profile = { ...rest, phone: f.phone.replace(/\D/g, ''), yape_phone: f.yape_phone.replace(/\D/g, ''),
         allergies: f.allergies.filter((a) => a !== 'Ninguna') }
       // la mamá se registra con su celular: su cuenta usa un correo interno hecho con ese número
-      const acceso = rol === 'mamita' ? correoDeCelular(f.phone) : email
+      // la mamita entra SIEMPRE con su celular; si deja su Gmail, el código para recuperar le llega ahí
+      const acceso = rol === 'mamita' ? (email.trim() ? email.trim().toLowerCase() : correoDeCelular(f.phone)) : email
       const r = await api.signUp({ role: rol, email: acceso, password, profile })
       if (r.needsConfirmation) {
         if (rol !== 'mamita') { setConfirm(true); return }
         // si en Supabase sigue encendida la confirmación por correo, la cuenta de la mamá ya viene confirmada: ingresa directo
         r.profile = await api.signIn(acceso, password)
       }
+      // v4.0: su cumpleaños (para saludarla y regalarle monedas en su día)
+      if (rol === 'mamita' && birth_date && r.profile) r.profile = await api.updateProfile({ birth_date }).catch(() => r.profile)
       setProfile(r.profile)
       // la mamita nueva ya recibe su bienvenida a pantalla completa: sin toast encima
       if (rol !== 'mamita') toast(`¡Bienvenida a nuestra mesa, ${primerNombre(f.full_name)}!`)
       nav(rol === 'mamita' ? '/mamita/bienvenida' : home(rol), { replace: true })
     } catch (e) {
       const m = mensajeError(e)
-      toast(rol === 'mamita' && /ya existe una cuenta/i.test(m) ? 'Ese celular ya tiene una cuenta. Ingresa con tu celular y tu contraseña.' : m, 'error')
+      toast(rol === 'mamita' && /ya existe una cuenta|database error saving new user|mamita_celular_unico/i.test(m + String(e)) ? (f.email.trim() && /ya existe una cuenta/i.test(m) ? 'Ese Gmail ya tiene una cuenta en MAMAYS. Usa otro o déjalo vacío.' : 'Ese celular ya tiene una cuenta. Ingresa con tu celular y tu contraseña.') : m, 'error')
     } finally { setBusy(false) }
   }
 
@@ -389,6 +422,12 @@ export function Register() {
             </select>
           </Field>
         </div>
+        {rol === 'mamita' && (
+          <Field label="Tu Gmail (para recuperar tu contraseña)" error={E('email')} optional
+            hint="Si algún día olvidas tu contraseña, te llega un código a este correo y tú misma eliges una nueva. Igual entras con tu celular.">
+            <input className="field-input" type="email" inputMode="email" autoComplete="email" placeholder="maria@gmail.com" value={f.email} onChange={(e) => set('email', e.target.value)} aria-invalid={!!E('email')} data-testid="gmail-mamita" />
+          </Field>
+        )}
         <Field label={rol === 'mamita' ? 'Dirección de referencia (privada)' : 'Dirección de entrega'} error={E('address')}
           hint={rol === 'mamita' ? 'Nunca la mostramos. Solo la ve el comensal cuando un pedido es para recojo y tú lo aceptas.' : undefined}>
           <input className="field-input" autoComplete="street-address" value={f.address} onChange={(e) => set('address', e.target.value)} aria-invalid={!!E('address')} />
@@ -404,20 +443,20 @@ export function Register() {
 
         {rol === 'mamita' && (
           <>
+            <div className="rounded-[22px] bg-guinda-50 p-4" data-testid="cumple-registro">
+              <div className="flex items-start gap-3">
+                <span className="text-[34px] leading-none" aria-hidden>🎂</span>
+                <div><b className="block font-serif text-[18px] text-tinta">Queremos celebrar contigo ❤️</b>
+                  <p className="text-[13px] text-gris">Cuéntanos tu fecha de cumpleaños para poder sorprenderte en tu día.</p></div>
+              </div>
+              <div className="mt-3"><Field label="Fecha de nacimiento" error={E('birth_date')} optional>
+                <input type="date" className="field-input" min="1920-01-01" max="2010-12-31" value={f.birth_date} onChange={(e) => set('birth_date', e.target.value)} />
+              </Field></div>
+            </div>
             <Field label="Zona que deseas mostrar públicamente" error={E('public_zone_label')}>
               <input className="field-input" placeholder="Ej. A dos cuadras del mercado Bellavista" value={f.public_zone_label} onChange={(e) => set('public_zone_label', e.target.value)} />
             </Field>
-            <div className="rounded-[20px] border border-borde bg-crema-200 p-4">
-              <div className="mb-3 text-sm font-bold">Tu Yape para recibir pagos</div>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Nombre del titular" error={E('yape_name')}>
-                  <input className="field-input" value={f.yape_name} onChange={(e) => set('yape_name', e.target.value)} />
-                </Field>
-                <Field label="Número Yape" error={E('yape_phone')}>
-                  <input className="field-input" inputMode="tel" value={f.yape_phone} onChange={(e) => set('yape_phone', e.target.value)} />
-                </Field>
-              </div>
-            </div>
+            <p className="rounded-[20px] border border-borde bg-crema-200 p-4 text-[13px] text-cafe" data-testid="pagos-por-mamays">💰 <b>No necesitas registrar tu Yape ni tu Plin.</b> Los comensales pagan por Yape o Plin al número de MAMAYS y MAMAYS te entrega tu parte de cada venta.</p>
           </>
         )}
 
@@ -437,7 +476,7 @@ export function Register() {
             <Field label="Presentación personal" optional><textarea className="field-input min-h-24" placeholder="Cuéntanos qué te gusta cocinar" value={f.bio} onChange={(e) => set('bio', e.target.value)} /></Field>
             <Field label="Tu cocina y ambiente" optional><textarea className="field-input min-h-24" value={f.home_description} onChange={(e) => set('home_description', e.target.value)} /></Field>
             <label className="flex items-start gap-3 text-sm">
-              <input type="checkbox" className="mt-1 h-4 w-4 accent-[#D33434]" checked={f.show_home} onChange={(e) => set('show_home', e.target.checked)} />
+              <input type="checkbox" className="mt-1 h-4 w-4 accent-[#D80062]" checked={f.show_home} onChange={(e) => set('show_home', e.target.checked)} />
               Deseo mostrar la descripción de mi hogar públicamente
             </label>
           </div>
@@ -449,5 +488,25 @@ export function Register() {
         <Button type="submit" loading={busy}>Crear mi cuenta</Button>
       </form>
     </AuthShell>
+  )
+}
+
+/** Solo en la DEMO: entrar con un toque como supervisor, mamita o comensal */
+function AccesosDemo() {
+  const { refresh } = useAuth()
+  const nav = useNavigate()
+  const [busy, setBusy] = useState('')
+  return (
+    <div className="mt-7 rounded-[22px] border border-white/40 bg-white/10 p-3" data-testid="accesos-demo">
+      <p className="text-center text-[13px] font-bold">Prueba rápida (demo) · entra con un toque</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {(Object.keys(ACCESOS_DEMO) as AccesoDemo[]).map((k) => (
+          <button key={k} disabled={!!busy} onClick={async () => { setBusy(k); try { const r = await entrarDemo(k); await refresh(); nav(r, { replace: true }) } finally { setBusy('') } }}
+            className="flex flex-col items-center gap-1 rounded-2xl bg-white py-2.5 text-[13px] font-extrabold text-guinda disabled:opacity-60">
+            <span className="text-[22px]" aria-hidden>{ACCESOS_DEMO[k].emoji}</span>{busy === k ? 'Entrando…' : ACCESOS_DEMO[k].titulo}
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }

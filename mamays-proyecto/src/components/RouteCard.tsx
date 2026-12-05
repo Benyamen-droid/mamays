@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
+import { capaBase } from '../lib/mapaBase'
 import 'leaflet/dist/leaflet.css'
 import { Car, Footprints, LocateFixed, MapPin, Navigation, RefreshCw } from 'lucide-react'
 import { api, mensajeError } from '../data'
@@ -71,16 +72,16 @@ export function RouteCard({
     if (!mapEl.current || !origin || !to || !sel) return
     if (!map.current) {
       map.current = L.map(mapEl.current, { zoomControl: false, attributionControl: true, dragging: true, scrollWheelZoom: false })
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map.current)
+      capaBase(map.current, { maxZoom: 18 })
     }
     const m = map.current
     const layer = L.layerGroup().addTo(m)
     const path: [number, number][] = sel.path.length ? sel.path : [[origin.lat, origin.lng], [to.lat, to.lng]]
-    L.polyline(path, { color: '#D33434', weight: 5, opacity: 0.9, dashArray: sel.estimado ? '6 8' : undefined }).addTo(layer)
+    L.polyline(path, { color: '#D80062', weight: 5, opacity: 0.9, dashArray: sel.estimado ? '6 8' : undefined }).addTo(layer)
     L.circleMarker([origin.lat, origin.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).bindTooltip(fromLabel).addTo(layer)
-    if (approx) L.circle([to.lat, to.lng], { radius: 220, color: '#D33434', weight: 1, fillOpacity: 0.12 }).addTo(layer)
+    if (approx) L.circle([to.lat, to.lng], { radius: 220, color: '#D80062', weight: 1, fillOpacity: 0.12 }).addTo(layer)
     // destino: la ollita de la cocina de la mamita
-    L.marker([to.lat, to.lng], { icon: L.divIcon({ className: 'mk-olla', iconSize: [40, 46], iconAnchor: [20, 46], html: `<div class="mk-cuerpo"><svg viewBox="0 0 56 64" width="40" height="46" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path class="mk-vapor" d="M22 15c-4-4 4-6 0-11"/><path class="mk-vapor" style="animation-delay:.7s" d="M34 15c-4-4 4-6 0-11"/></g><path d="M28 62 L21 50 h14 Z" fill="#D33434"/><path d="M9 24 C6 34 10 51 28 52 C46 51 50 34 47 24 Z" fill="#B4532E" stroke="#D33434" stroke-width="3"/><ellipse cx="28" cy="24" rx="21" ry="5.5" fill="#7A321C" stroke="#D33434" stroke-width="3"/><ellipse cx="28" cy="24.5" rx="16" ry="3" fill="#F4B54C"/></svg></div>` }) })
+    L.marker([to.lat, to.lng], { icon: L.divIcon({ className: 'mk-olla', iconSize: [40, 46], iconAnchor: [20, 46], html: `<div class="mk-cuerpo"><svg viewBox="0 0 56 64" width="40" height="46" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path class="mk-vapor" d="M22 15c-4-4 4-6 0-11"/><path class="mk-vapor" style="animation-delay:.7s" d="M34 15c-4-4 4-6 0-11"/></g><path d="M28 62 L21 50 h14 Z" fill="#D80062"/><path d="M9 24 C6 34 10 51 28 52 C46 51 50 34 47 24 Z" fill="#B4532E" stroke="#D80062" stroke-width="3"/><ellipse cx="28" cy="24" rx="21" ry="5.5" fill="#7A321C" stroke="#D80062" stroke-width="3"/><ellipse cx="28" cy="24.5" rx="16" ry="3" fill="#F4B54C"/></svg></div>` }) })
       .bindTooltip(toLabel).addTo(layer)
     m.fitBounds(L.latLngBounds(path), { padding: [28, 28], maxZoom: 16 })
     return () => { layer.remove() }

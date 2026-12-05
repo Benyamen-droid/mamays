@@ -13,8 +13,10 @@ import '@fontsource/caveat/latin-700.css'
 import '@fontsource/poppins/latin-500.css'
 import './styles.css'
 import App from './App'
+import { accesoDirectoDesdeHash } from './lib/accesoDemo'
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
+// demo: …#supervisor, #mamita, #comensal o #nueva-mamita entran directo
+void accesoDirectoDesdeHash().finally(() => createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>))
 
 // App web instalable (PWA): solo en navegador, no dentro del APK
 const isNative = !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()

@@ -2,8 +2,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Api, ImageKind } from './api'
 import type {
   AdminDatos, AppNotification, CierreModo, EstadoPedidos, InteraccionTipo, Dish, DishView, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput, PointsEntry, Profile,
-  RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto } from '../lib/types'
-import { uid } from '../lib/format'
+  RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto , Mensaje, Conversacion, ResultadoDelivery, TramoTarifa, EstadoEvento, Evento, EventoItem, NuevoEvento,
+  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin,
+  PedidoListo, MiRuta, EntregaHist, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion } from '../lib/types'
+import { HECHOS_MAMAYS, responderLocal } from '../lib/ollitaSaber'
+import { correoDeCelular, uid } from '../lib/format'
 
 const num = (x: unknown) => (x == null ? 0 : Number(x))
 const numOrNull = (x: unknown) => (x == null ? null : Number(x))
@@ -15,12 +18,12 @@ function check<T>(r: { data: T; error: { message: string } | null }): T {
 
 const DISH_FIELDS: (keyof Dish)[] = [
   'name', 'description', 'category', 'price', 'portions', 'ingredients', 'allergens', 'tags', 'delivery_mode',
-  'delivery_cost', 'available_from', 'available_to', 'conservation', 'photos', 'paused', 'extras', 'dine_in',
+  'delivery_cost', 'available_from', 'available_to', 'conservation', 'photos', 'paused', 'extras', 'dine_in', 'ingredient_icons', 'nutrition',
 ]
 const PROFILE_EDITABLE: (keyof Profile)[] = [
   'full_name', 'phone', 'zone', 'address', 'allergies', 'other_allergies', 'preferences', 'avoid_foods',
   'public_zone_label', 'bio', 'home_description', 'show_home', 'home_photos', 'avatar_url', 'yape_name', 'yape_phone', 'lat', 'lng',
-  'onboarded', 'home_lat', 'home_lng', 'house_rules', 'bienvenida_vista', 'plin_name', 'plin_phone',
+  'onboarded', 'home_lat', 'home_lng', 'house_rules', 'bienvenida_vista', 'plin_name', 'plin_phone', 'birth_date', 'rango_edad',
 ]
 
 function mapDish(r: Record<string, unknown>): DishView {
@@ -31,7 +34,8 @@ function mapDish(r: Record<string, unknown>): DishView {
     mamita_rating: numOrNull(r.mamita_rating), rating: numOrNull(r.rating),
     allergens: (r.allergens as string[]) ?? [], tags: (r.tags as string[]) ?? [], photos: (r.photos as string[]) ?? [],
     extras: ((r.extras as DishView['extras']) ?? []).map((x) => ({ ...x, price: Number(x.price) })),
-    dine_in: !!r.dine_in, review_count: num(r.review_count),
+    dine_in: !!r.dine_in, review_count: num(r.review_count), oculto_admin: !!r.oculto_admin, destacado: !!r.destacado, oculto_nota: String(r.oculto_nota ?? ''),
+    ingredient_icons: (r.ingredient_icons as string[]) ?? [], nutrition: (r.nutrition as DishView['nutrition']) ?? {},
   }
 }
 
@@ -48,7 +52,8 @@ function mapOrder(r: Record<string, unknown>): Order {
     subtotal: num(r.subtotal), delivery_cost: num(r.delivery_cost), total: num(r.total), rating: numOrNull(r.rating),
     history: (r.history as Order['history']) ?? [], guests: num(r.guests) || 1,
     discount: num(r.discount), comision: numOrNull(r.comision),
-    delivery_lat: numOrNull(r.delivery_lat), delivery_lng: numOrNull(r.delivery_lng), pickup_lat: numOrNull(r.pickup_lat), pickup_lng: numOrNull(r.pickup_lng),
+    tarifa_delivery: num(r.tarifa_delivery), repartidor_lat: numOrNull(r.repartidor_lat), repartidor_lng: numOrNull(r.repartidor_lng),
+    delivery_km: numOrNull(r.delivery_km), delivery_lat: numOrNull(r.delivery_lat), delivery_lng: numOrNull(r.delivery_lng), pickup_lat: numOrNull(r.pickup_lat), pickup_lng: numOrNull(r.pickup_lng),
   }
 }
 
@@ -105,6 +110,57 @@ export class SupabaseApi implements Api {
     const redirectTo = cfg || (publica ? location.origin + location.pathname : undefined)
     check(await this.sb.auth.resetPasswordForEmail(email.trim(), redirectTo ? { redirectTo } : {}))
   }
+  // ---------- v4.1 · Mamita con celular (Edge Function «mamita-celular») ----------
+  private async callCelular(body: Record<string, unknown>) {
+    const { data, error } = await this.sb.functions.invoke('mamita-celular', { body })
+    if (error) {
+      let msg = error.message
+      try { const j = await (error as unknown as { context: Response }).context.json(); msg = j.error || j.message || msg } catch { /* sin cuerpo */ }
+      throw new Error(msg)
+    }
+    if (data?.error) throw new Error(data.error)
+    return data as Record<string, string>
+  }
+  async ingresarConCelular(celular: string, clave: string) {
+    // 1) cuenta creada con celular (rápido, sin servidor intermedio)
+    const { error } = await this.sb.auth.signInWithPassword({ email: correoDeCelular(celular), password: clave })
+    if (error) {
+      if (!/invalid login credentials|invalid_credentials/i.test(error.message)) throw new Error(error.message)
+      // 2) mamita que se registró con su correo: el servidor busca su cuenta por el celular
+      const s = await this.callCelular({ accion: 'ingresar', celular, clave })
+      check(await this.sb.auth.setSession({ access_token: s.access_token, refresh_token: s.refresh_token }))
+    }
+    this.uidCache = null
+    const p = await this.currentProfile()
+    if (!p) throw new Error('No encontramos tu perfil. Escríbenos para ayudarte.')
+    return p
+  }
+  async recuperarPorCelular(celular: string) {
+    const r = await this.callCelular({ accion: 'recuperar', celular })
+    return { modo: r.modo as 'correo' | 'whatsapp' | 'no_existe', pista: r.pista }
+  }
+  async verificarCodigoCelular(celular: string, codigo: string) {
+    const s = await this.callCelular({ accion: 'verificar', celular, codigo })
+    check(await this.sb.auth.setSession({ access_token: s.access_token, refresh_token: s.refresh_token }))
+    this.uidCache = null
+  }
+  // ---------- v4.2 · SMS ----------
+  async enviarCodigoSms(celular: string) {
+    const phone = '+51' + celular.replace(/\D/g, '').slice(-9)
+    const { error } = await this.sb.auth.signInWithOtp({ phone, options: { shouldCreateUser: false, channel: 'sms' } })
+    if (!error) return 'enviado' as const
+    const m = `${error.message} ${(error as { code?: string }).code ?? ''}`
+    if (/signups? not allowed|otp_disabled|user not found/i.test(m)) return 'no_existe' as const
+    if (/provider|sms_send_failed|phone_provider_disabled|unsupported phone/i.test(m)) return 'sin_sms' as const
+    if (/only request this after|rate limit|over_sms_send_rate_limit/i.test(m)) throw new Error('SMS_ESPERA')
+    throw new Error(error.message)
+  }
+  async verificarCodigoSms(celular: string, codigo: string) {
+    const phone = '+51' + celular.replace(/\D/g, '').slice(-9)
+    const { error } = await this.sb.auth.verifyOtp({ phone, token: codigo.replace(/\D/g, ''), type: 'sms' })
+    if (error) throw new Error('CODIGO_INVALIDO')
+    this.uidCache = null
+  }
   async verificarCodigoRecuperacion(email: string, codigo: string) {
     const { error } = await this.sb.auth.verifyOtp({ email: email.trim(), token: codigo.replace(/\D/g, ''), type: 'recovery' })
     if (error) throw new Error(error.message)
@@ -113,7 +169,8 @@ export class SupabaseApi implements Api {
     const { data } = await this.sb.auth.getSession()
     if (!data.session) throw new Error('SIN_SESION_RECUPERACION')
     const { error } = await this.sb.auth.updateUser({ password: nueva })
-    if (error) throw new Error(error.message)
+    // si escribió la MISMA contraseña que ya tenía, no es un error: el código ya la dejó entrar
+    if (error && !/different from the old password|same_password/i.test(error.message + ((error as { code?: string }).code ?? ''))) throw new Error(error.message)
     this.uidCache = null
     const p = await this.currentProfile()
     if (!p) throw new Error('No encontramos tu perfil. Escríbenos para ayudarte.')
@@ -133,7 +190,7 @@ export class SupabaseApi implements Api {
 
   // ---------- Catálogo ----------
   async listDishes() {
-    const rows = check(await this.sb.from('dishes_view').select('*').eq('paused', false).order('created_at', { ascending: false }))
+    const rows = check(await this.sb.from('dishes_view').select('*').eq('paused', false).eq('oculto_admin', false).eq('mamita_estado', 'activa').order('created_at', { ascending: false }))
     return (rows ?? []).map(mapDish)
   }
   async getDish(id: string) {
@@ -185,13 +242,14 @@ export class SupabaseApi implements Api {
   async placeOrder(input: PlaceOrderInput) {
     return check(await this.sb.rpc('place_order', { p: input })) as string
   }
-  async submitVoucher(orderId: string, ref: string) {
-    check(await this.sb.rpc('submit_voucher', { p_order: orderId, p_voucher: ref }))
+  async submitVoucher(orderId: string, ref: string, codigo = '') {
+    check(await this.sb.rpc('submit_voucher', { p_order: orderId, p_voucher: ref, p_codigo: codigo }))
   }
   async listMyOrders() {
     await this.sb.rpc('expire_reservations')
     const rows = check(await this.sb.from('orders').select('*, order_items(*)').order('created_at', { ascending: false }).limit(100))
-    return (rows ?? []).map(mapOrder)
+    const yo = await this.myId()
+    return (rows ?? []).map(mapOrder).filter((o) => !(o.comensal_id === yo && o.oculto_comensal))
   }
   async getOrder(id: string) {
     const r = check(await this.sb.from('orders').select('*, order_items(*)').eq('id', id).maybeSingle())
@@ -221,6 +279,98 @@ export class SupabaseApi implements Api {
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders' }, () => cb())
       .subscribe()
     return () => { void this.sb.removeChannel(ch) }
+  }
+  // ---------- v4.0 · Chat y cumpleaños ----------
+  async misConversaciones() {
+    const rows = check(await this.sb.rpc('mis_conversaciones')) as Conversacion[] | null
+    return rows ?? []
+  }
+  async listMensajes(comensalId: string, mamitaId: string) {
+    const rows = check(await this.sb.from('mensajes').select('*').eq('comensal_id', comensalId).eq('mamita_id', mamitaId).order('created_at', { ascending: true }).limit(300))
+    return (rows ?? []) as Mensaje[]
+  }
+  async enviarMensaje(m: { comensal_id: string; mamita_id: string; body: string; dish_id?: string | null }) {
+    const id = await this.myId()
+    check(await this.sb.from('mensajes').insert({ ...m, dish_id: m.dish_id ?? null, body: m.body.trim(), autor_id: id }))
+  }
+  async marcarLeidos(otroId: string) { check(await this.sb.rpc('marcar_leidos', { p_otro: otroId })) }
+  suscribirMensajes(cb: () => void) {
+    const ch = this.sb.channel(`chat-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mensajes' }, () => cb())
+      .subscribe()
+    return () => { void this.sb.removeChannel(ch) }
+  }
+  async regaloCumpleanos() {
+    const { data, error } = await this.sb.rpc('regalo_cumpleanos')
+    return !error && data === true
+  }
+  // ---------- v5.0 · Delivery por distancia (Edge Function «delivery») ----------
+  async cotizarDelivery(input: { mamita_ids: string[]; lat?: number | null; lng?: number | null; direccion?: string; zona?: string }) {
+    const { data, error } = await this.sb.functions.invoke('delivery', { body: input })
+    if (!error && data && !data.error) return data as ResultadoDelivery
+    // sin la función: el servidor igual calcula la distancia al crear el pedido (si hay ubicación)
+    if (input.lat == null || input.lng == null) return null
+    const cot = await Promise.all(input.mamita_ids.map(async (id) => {
+      const r = check(await this.sb.rpc('costo_delivery_pedido', { p_mamita: id, p_lat: input.lat, p_lng: input.lng })) as { km: number | null; costo: number | null; fuente: string | null; fuera: boolean }[]
+      const x = r?.[0]
+      return { mamita_id: id, cotizacion_id: null, km: x?.km != null ? Number(x.km) : null, costo: x?.costo != null ? Number(x.costo) : null, fuera_de_zona: !!x?.fuera, fuente: (x?.fuente ?? null) as 'aprox' | null }
+    }))
+    return { lat: input.lat, lng: input.lng, fuente_ubicacion: 'gps', cotizaciones: cot }
+  }
+  async tarifaDelivery() { return ((check(await this.sb.rpc('tarifa_delivery_tabla')) as TramoTarifa[]) ?? []).map((t) => ({ hasta_km: Number(t.hasta_km), costo: Number(t.costo) })) }
+  async adminSetTarifaDelivery(tabla: TramoTarifa[]) { check(await this.sb.rpc('admin_set_tarifa_delivery', { p_tabla: tabla })) }
+  // ---------- v5.0 · Eventos ----------
+  async crearEvento(e: NuevoEvento) { return String(check(await this.sb.rpc('crear_evento', { p: e }))) }
+  async misEventos() {
+    const rows = check(await this.sb.from('eventos').select('*').order('created_at', { ascending: false }).limit(100)) as Record<string, unknown>[] | null
+    return (rows ?? []).map((r) => ({ ...(r as unknown as Evento), subtotal: num(r.subtotal), delivery_cost: num(r.delivery_cost), comision: num(r.comision), total: num(r.total), km: numOrNull(r.km),
+      menu: ((r.menu as EventoItem[]) ?? []).map((i) => ({ ...i, unit_price: Number(i.unit_price), qty: Number(i.qty) })) }))
+  }
+  async eventoEstado(id: string, status: EstadoEvento, extra: Record<string, string> = {}) { check(await this.sb.rpc('evento_estado', { p_id: id, p_status: status, p_extra: extra })) }
+  async ocultarPedido(id: string) { check(await this.sb.rpc('ocultar_pedido', { p_order: id })) }
+  /* ---------- v7.0 · Repartidor aliado ---------- */
+  async repartidorListos() {
+    const r = check(await this.sb.rpc('repartidor_pedidos_listos')) as PedidoListo[] | null
+    return (r ?? []).map((x) => ({ ...x, tarifa: Number(x.tarifa), platos: Number(x.platos), km: x.km == null ? null : Number(x.km) }))
+  }
+  async repartidorTomar(orderId: string) { check(await this.sb.rpc('repartidor_tomar', { p_order: orderId })) }
+  async repartidorMiRuta() {
+    const r = check(await this.sb.rpc('repartidor_mi_ruta')) as MiRuta | null
+    return r ? { ...r, tarifa: Number(r.tarifa), platos: Number(r.platos) } : null
+  }
+  async repartidorRecogi(orderId: string, u: Ubicacion) { check(await this.sb.rpc('repartidor_recogi', { p_order: orderId, p_lat: u?.lat ?? null, p_lng: u?.lng ?? null })) }
+  async repartidorEntregue(orderId: string, u: Ubicacion) { check(await this.sb.rpc('repartidor_entregue', { p_order: orderId, p_lat: u?.lat ?? null, p_lng: u?.lng ?? null })) }
+  async repartidorReportar(orderId: string, motivo: MotivoReporte, nota: string) { check(await this.sb.rpc('repartidor_reportar', { p_order: orderId, p_motivo: motivo, p_nota: nota })) }
+  async repartidorElegirAliado(aliado: 'nodo' | 'deliboy') {
+    check(await this.sb.rpc('repartidor_elegir_aliado', { p_aliado: aliado }))
+    return (await this.currentProfile())!
+  }
+  async repartidorPosicion(lat: number, lng: number) { check(await this.sb.rpc('repartidor_posicion', { p_lat: lat, p_lng: lng })) }
+  async repartidorHistorial(dias: number) {
+    const r = check(await this.sb.rpc('repartidor_historial', { p_dias: dias })) as EntregaHist[] | null
+    return (r ?? []).map((x) => ({ ...x, tarifa: Number(x.tarifa) }))
+  }
+  async repartidorResumen() {
+    const r = check(await this.sb.rpc('repartidor_resumen')) as ResumenRepartidor
+    return { entregas: Number(r.entregas), total_tarifas: Number(r.total_tarifas), a_tiempo: Number(r.a_tiempo), puntualidad: r.puntualidad == null ? null : Number(r.puntualidad) }
+  }
+  async adminRepartidores() {
+    const r = check(await this.sb.rpc('admin_repartidores')) as AdminRepartidores
+    return { ...r, repartidores: r.repartidores.map((x) => ({ ...x, tarifas: Number(x.tarifas), entregas: Number(x.entregas), a_tiempo: Number(x.a_tiempo) })), entregas_aliados: Number(r.entregas_aliados), entregas_a_tiempo: Number(r.entregas_a_tiempo) }
+  }
+  async adminRepartidorEstado(id: string, estado: 'activa' | 'suspendida', nota = '') { check(await this.sb.rpc('admin_repartidor_estado', { p_id: id, p_estado: estado, p_nota: nota })) }
+  async adminReporteResuelto(id: number) { check(await this.sb.rpc('admin_reporte_resuelto', { p_id: id })) }
+  async preguntarOllita(pregunta: string, historial: { rol: 'mamita' | 'ollita'; texto: string }[]) {
+    const local = responderLocal(pregunta)
+    try {
+      const r = await Promise.race([
+        this.sb.functions.invoke('ollita-ia', { body: { pregunta, historial, hechos: HECHOS_MAMAYS } }),
+        new Promise<never>((_, mal) => setTimeout(() => mal(new Error('TIEMPO')), 15_000)),
+      ])
+      const texto = (r.data as { respuesta?: string } | null)?.respuesta
+      if (!r.error && texto) return { texto, ir: local.ir, fuente: 'ia' as const }
+    } catch { /* sin internet o sin IA: respuestas guardadas */ }
+    return { ...local, fuente: 'local' as const }
   }
   async avisarLlegada(orderId: string) {
     check(await this.sb.rpc('avisar_llegada', { p_order: orderId }))
@@ -258,6 +408,34 @@ export class SupabaseApi implements Api {
     }
   }
   async adminSetComision(pct: number) { return Number(check(await this.sb.rpc('admin_set_comision', { p_pct: pct }))) }
+
+  // ---------- v6.0 · Alta de mamitas y Supervisor ----------
+  async enviarRegistroMamita() { return check(await this.sb.rpc('enviar_registro_mamita')) as EstadoCuenta }
+  async bannersActivos(publico: 'comensal' | 'mamita' = 'comensal') { return (check(await this.sb.rpc('banners_activos', { p_publico: publico })) ?? []) as Banner[] }
+  async reportarResena(id: string, motivo: string) { check(await this.sb.rpc('reportar_resena', { p_id: id, p_motivo: motivo })) }
+  async adminSupervisor() {
+    const r = check(await this.sb.rpc('admin_supervisor')) as SupervisorDatos
+    const n = (x: unknown) => (x == null ? null : Number(x))
+    return {
+      ...r,
+      mamitas: r.mamitas.map((m) => ({ ...m, rating: n(m.rating), ventas: Number(m.ventas), house_rules: m.house_rules ?? [], home_photos: m.home_photos ?? [] })),
+      comensales: r.comensales.map((c) => ({ ...c, gastado: Number(c.gastado), monedas: Number(c.monedas), allergies: c.allergies ?? [] })),
+      platos: r.platos.map((p) => ({ ...p, price: Number(p.price), rating: n(p.rating), vendidos: Number(p.vendidos) })),
+      premios: r.premios.map((p) => ({ ...p, value: Number(p.value) })),
+      monedas: { por_sol: Number(r.monedas?.por_sol ?? 1), bono_primera: Number(r.monedas?.bono_primera ?? 20) },
+    }
+  }
+  async adminPedidosDetalle(desde: string, hasta: string) {
+    return ((check(await this.sb.rpc('admin_pedidos_detalle', { p_desde: desde, p_hasta: hasta })) ?? []) as PedidoDetalle[]).map((d) => ({ ...d, delivery_km: d.delivery_km == null ? null : Number(d.delivery_km) }))
+  }
+  async adminCuentaEstado(id: string, estado: 'activa' | 'observada' | 'suspendida', nota = '') { check(await this.sb.rpc('admin_cuenta_estado', { p_id: id, p_estado: estado, p_nota: nota })) }
+  async adminPlato(id: string, accion: AccionPlato, nota = '') { check(await this.sb.rpc('admin_plato', { p_id: id, p_accion: accion, p_nota: nota })) }
+  async adminResena(id: string, accion: AccionResena) { check(await this.sb.rpc('admin_resena', { p_id: id, p_accion: accion })) }
+  async adminGuardarBanner(b: Partial<Banner>) { return String(check(await this.sb.rpc('admin_guardar_banner', { p: b }))) }
+  async adminBorrarBanner(id: string) { check(await this.sb.rpc('admin_borrar_banner', { p_id: id })) }
+  async adminGuardarPremio(p: Partial<PremioAdmin>) { return String(check(await this.sb.rpc('admin_guardar_premio', { p }))) }
+  async adminSetMonedas(porSol: number, bono: number) { check(await this.sb.rpc('admin_set_monedas', { p_por_sol: porSol, p_bono: bono })) }
+  async adminEnviarAviso(publico: 'comensal' | 'mamita' | 'todos', titulo: string, cuerpo: string) { return Number(check(await this.sb.rpc('admin_enviar_aviso', { p_publico: publico, p_titulo: titulo, p_cuerpo: cuerpo }))) }
   async comisionPlato() { return Number(check(await this.sb.rpc('comision_plato'))) }
   async adminSetComisionPlato(monto: number) { return Number(check(await this.sb.rpc('admin_set_comision_plato', { p_monto: monto }))) }
   async adminRestablecerClave(dato: string, nueva: string) {

@@ -1,5 +1,5 @@
-export type Role = 'comensal' | 'mamita' | 'admin'
-export const inicioDe = (r: Role) => (r === 'mamita' ? '/mamita' : r === 'admin' ? '/admin' : '/comensal')
+export type Role = 'comensal' | 'mamita' | 'admin' | 'repartidor'
+export const inicioDe = (r: Role) => (r === 'mamita' ? '/mamita' : r === 'admin' ? '/admin' : r === 'repartidor' ? '/repartidor' : '/comensal')
 
 export type DeliveryMode = 'delivery' | 'recojo' | 'ambos'
 export type OrderMode = 'delivery' | 'recojo' | 'en_casa'
@@ -31,6 +31,9 @@ export interface Profile {
   other_allergies: string
   preferences: string
   avoid_foods: string
+  /** v7.0 · repartidor aliado: su aliado ('nodo' | 'deliboy') y la placa de su moto */
+  aliado?: string
+  placa?: string
   // mamita
   public_zone_label: string
   bio: string
@@ -47,12 +50,22 @@ export interface Profile {
   home_lng: number | null
   /** normas de su casa para “comer en el hogar” (solo mamitas) */
   house_rules: string[]
+  /** v4.0: fecha de nacimiento (para saludar y regalar monedas en su cumpleaños) */
+  birth_date?: string | null
+  /** v5.0: rango de edad del comensal (18-20, 21-25, …) */
+  rango_edad?: string | null
   onboarded: boolean
   /** v3.0: la mamá ya vio el video y la guía de bienvenida (se guarda en su cuenta) */
   bienvenida_vista?: boolean
   plin_name?: string
   plin_phone?: string
+  /** v6.0: estado de la cuenta (la mamá nueva pasa por una única revisión) */
+  estado_cuenta?: EstadoCuenta
+  revision_nota?: string
+  registro_enviado_at?: string | null
+  aprobada_at?: string | null
 }
+export type EstadoCuenta = 'en_registro' | 'en_revision' | 'activa' | 'observada' | 'suspendida'
 
 export interface MamitaPublic {
   id: string
@@ -78,6 +91,10 @@ export interface MamitaPublic {
 export interface Extra { id: string; name: string; price: number }
 
 export interface Dish {
+  /** v6.0: marcas del supervisor */
+  oculto_admin?: boolean
+  oculto_nota?: string
+  destacado?: boolean
   id: string
   mamita_id: string
   name: string
@@ -98,8 +115,14 @@ export interface Dish {
   extras: Extra[]
   /** la mamita recibe comensales en su hogar para este plato */
   dine_in: boolean
+  /** v4.0: ingredientes elegidos con íconos (arroz, papa, pollo…) */
+  ingredient_icons: string[]
+  /** v4.0: lo que aporta el platito (por porción) */
+  nutrition: Nutricion
   created_at: string
 }
+
+export interface Nutricion { proteinas?: number; carbohidratos?: number; fibra?: number; grasas?: number; calorias?: number; vitaminas?: boolean; minerales?: boolean }
 
 export interface DishStock {
   sold: number
@@ -132,6 +155,10 @@ export interface StatusEvent {
 }
 
 export interface Order {
+  /** v5.0: distancia del delivery en km */
+  delivery_km?: number | null
+  /** v5.0: el comensal lo quitó de su historial */
+  oculto_comensal?: boolean
   id: string
   code: string
   comensal_id: string
@@ -157,6 +184,31 @@ export interface Order {
   payer_name: string
   notes: string
   voucher_url: string
+  /** v7.0: código de verificación/operación de la constancia de Plin */
+  codigo_pago?: string
+  /** v7.0: aliado y zona del delivery */
+  delivery_aliado?: string
+  delivery_zona?: string
+  delivery_zona_detectada?: string
+  /** v7.0: el delivery del aliado se paga DIRECTO al aliado (no está en `total`, que es lo que se paga a MAMAYS) */
+  delivery_pago_directo?: boolean
+  /** v7.0 · Repartidor aliado: quién lo tomó, hora y ubicación de recojo y de entrega, tramo y tarifa (columnas aparte) */
+  repartidor_id?: string | null
+  repartidor_nombre?: string
+  tomado_at?: string | null
+  hora_recojo?: string | null
+  ubicacion_recojo?: { lat: number; lng: number } | null
+  hora_entrega?: string | null
+  ubicacion_entrega?: { lat: number; lng: number } | null
+  tramo?: number | null
+  tarifa_delivery?: number
+  /** 'delivery' | 'casa' | 'recojo' (sale de la modalidad) */
+  tipo_entrega?: 'delivery' | 'casa' | 'recojo'
+  hora_listo?: string | null
+  /** última ubicación del repartidor mientras va «En camino» (ruta en vivo) */
+  repartidor_lat?: number | null
+  repartidor_lng?: number | null
+  posicion_at?: string | null
   payment_id: string
   payment_detail: string
   paid_at: string | null
@@ -205,8 +257,13 @@ export interface CartLine {
 
 /** Pedido de varias mamitas: un grupo de platos por mamita, mismo pago y entrega */
 export interface PlaceOrdersInput extends Omit<PlaceOrderInput, 'mamita_id' | 'items'> {
-  groups: { mamita_id: string; items: CartLine[] }[]
+  groups: { mamita_id: string; items: CartLine[]; /** v5.0: cotización de delivery por distancia */ cotizacion?: string | null }[]
 }
+
+/** v5.0 · Delivery automático por distancia */
+export interface TramoTarifa { hasta_km: number; costo: number }
+export interface CotizacionDelivery { mamita_id: string; cotizacion_id: string | null; km: number | null; costo: number | null; fuera_de_zona: boolean; fuente: 'google' | 'osrm' | 'aprox' | null }
+export interface ResultadoDelivery { lat: number; lng: number; fuente_ubicacion: string; cotizaciones: CotizacionDelivery[] }
 
 /* ---------- Monedas Mamays ---------- */
 export interface Nivel { nombre: string; mult: number; siguiente: string | null; meta: number | null }
@@ -224,6 +281,8 @@ export interface AdminPedido {
   subtotal: number; delivery_cost: number; discount: number; total: number; comision: number; guests: number; rating: number | null
   group_id: string | null; comensal_id: string; comensal_name: string; mamita_id: string; mamita_name: string
   comensal_zone: string | null; comensal_allergies: string[]; comensal_desde: string | null; items: AdminItem[]
+  /** v7.0: delivery de aliado pagado directo al aliado (no está en `total`) */
+  delivery_pago_directo?: boolean
 }
 export type CierreModo = 'automatico' | 'abierto' | 'cerrado'
 export interface EstadoPedidos { ahora: string; abierto: boolean; modo: CierreModo; hora_cierre: string; hora_peru?: string }
@@ -252,6 +311,10 @@ export interface PlaceOrderInput {
   delivery_lng?: number | null
   /** id del cupón (canje de monedas) */
   coupon?: string | null
+  /** v7.0 · delivery con aliados */
+  aliado?: 'nodo' | 'deliboy' | ''
+  zona?: string
+  zona_detectada?: string
   terms_accepted?: boolean
   terms_version?: string
 }
@@ -286,6 +349,8 @@ export type PayResult =
   | { status: 'challenge'; url?: string; creq?: string; demoCode?: string; maskedPhone?: string }
 
 export interface Review {
+  oculta?: boolean
+  reportada?: boolean
   id: string
   kind: 'dish' | 'mamita' | 'comment'
   dish_id: string | null
@@ -308,3 +373,90 @@ export interface ReviewsInput {
 
 /** Contacto del equipo MAMAYS que ven las mamás en su guía (lo llena el administrador) */
 export interface Contacto { whatsapp: string; horario: string; nombre: string }
+
+/** v4.0 · Chat comensal ↔ mamita */
+export interface Mensaje { id: string; comensal_id: string; mamita_id: string; autor_id: string; dish_id: string | null; body: string; leido: boolean; created_at: string }
+export interface Conversacion { otro_id: string; otro_nombre: string; otro_avatar: string; ultimo: string; ultimo_at: string; sin_leer: number }
+
+/* ---------- v5.0 · Pedidos para eventos ---------- */
+export type TipoEvento = 'cumpleanos' | 'trabajo' | 'graduacion' | 'otro'
+export type EstadoEvento = 'solicitado' | 'aceptado' | 'pago_enviado' | 'pagado' | 'rechazado' | 'cancelado' | 'realizado'
+export interface EventoItem { dish_id: string; name: string; unit_price: number; qty: number; photo: string }
+export interface Evento {
+  id: string; code: string; comensal_id: string; comensal_name: string; mamita_id: string; mamita_name: string
+  tipo: TipoEvento; tipo_otro: string; personas: number; servicio: 'cocinera' | 'preparada'; menu: EventoItem[]
+  fecha: string; hora: string; zona: string; direccion: string; telefono: string; notas: string
+  lat: number | null; lng: number | null; km: number | null
+  subtotal: number; delivery_cost: number; comision: number; total: number
+  status: EstadoEvento; motivo: string; payment_method: '' | 'yape_manual' | 'plin_manual' | 'efectivo'; voucher_url: string; codigo_pago?: string; paid_at: string | null; created_at: string
+}
+export interface NuevoEvento {
+  mamita_id: string; tipo: TipoEvento; tipo_otro?: string; personas: number; servicio: 'cocinera' | 'preparada'
+  menu: { dish_id: string; qty: number }[]; fecha: string; hora: string; zona: string; direccion: string; telefono: string; notas: string
+  lat?: number | null; lng?: number | null; cotizacion?: string | null
+}
+
+/* ---------- v6.0 · Supervisor MAMAYS ---------- */
+export interface SupMamita {
+  id: string; full_name: string; email: string; phone: string; zone: string; avatar_url: string; birth_date: string | null; bio: string
+  home_description: string; home_photos: string[]; house_rules: string[]; public_zone_label: string; address: string
+  yape_name: string; yape_phone: string; plin_name: string | null; plin_phone: string | null
+  estado_cuenta: EstadoCuenta; revision_nota: string; registro_enviado_at: string | null; aprobada_at: string | null; created_at: string
+  lat: number | null; lng: number | null; rating: number | null; rating_count: number; platos: number; pedidos: number; ventas: number
+}
+export interface SupComensal {
+  id: string; full_name: string; email: string; phone: string; zone: string; address: string; rango_edad: string | null; allergies: string[]
+  estado_cuenta: EstadoCuenta; revision_nota: string; created_at: string; pedidos: number; cancelados: number; gastado: number; favoritos: number; monedas: number
+}
+export interface SupPlato {
+  id: string; name: string; mamita_id: string; mamita_name: string; price: number; photo: string; category: string; paused: boolean
+  oculto_admin: boolean; oculto_nota: string; destacado: boolean; created_at: string; rating: number | null; vendidos: number
+}
+export interface SupResena {
+  id: string; kind: Review['kind']; rating: number | null; body: string; reply: string; author_name: string; mamita_name: string; dish_name: string | null
+  verified: boolean; oculta: boolean; reportada: boolean; motivo_reporte: string; created_at: string
+}
+export type DestinoBanner = 'platos' | 'eventos' | 'monedas' | 'favoritos'
+export interface Banner { id: string; titulo: string; texto: string; imagen: string; boton: string; destino: DestinoBanner; publico: 'comensal' | 'mamita'; activo: boolean; orden: number; created_at?: string }
+export interface PremioAdmin extends Reward { active: boolean }
+export interface AccionAdmin { id: number; admin_id: string | null; admin_nombre: string; accion: string; objetivo: string; detalle: Record<string, unknown>; created_at: string }
+export interface SupervisorDatos {
+  mamitas: SupMamita[]; comensales: SupComensal[]; platos: SupPlato[]; resenas: SupResena[]; banners: Banner[]; premios: PremioAdmin[]
+  monedas: { por_sol: number; bono_primera: number }; log: AccionAdmin[]
+}
+export interface PedidoDetalle {
+  id: string; delivery_km: number | null; delivery_address: string; delivery_lat: number | null; delivery_lng: number | null; receiver_name: string; receiver_phone: string
+  paid_at: string | null; payment_id: string; voucher: boolean; history: { status: OrderStatus; at: string; reason?: string }[]; notes: string
+  mamita_lat: number | null; mamita_lng: number | null; aviso_salida_at: string | null; llegada_at: string | null
+  codigo_pago?: string; delivery_aliado?: string; delivery_zona?: string; delivery_zona_detectada?: string
+}
+export type AccionPlato = 'ocultar' | 'mostrar' | 'destacar' | 'quitar_destacado' | 'eliminar'
+export type AccionResena = 'ocultar' | 'mostrar' | 'descartar'
+
+/* ===================== v7.0 · REPARTIDOR ALIADO ===================== */
+export type MotivoReporte = 'no_responde' | 'direccion_incorrecta' | 'no_esta_listo' | 'otro'
+/** Tarjeta de «Pedidos listos» (sin teléfono ni dirección del comensal) */
+export interface PedidoListo {
+  id: string; code: string; mamita: string; zona_recojo: string; zona_comensal: string; zona_comensal_texto: string
+  tramo: number | null; tarifa: number; hora_limite: string; platos: number; listo_at: string | null
+  /** 'aceptado' | 'preparando' = «En preparación» (aún no se puede tomar) · 'listo' = se puede tomar */
+  estado: OrderStatus; puede_tomar: boolean
+  /** ruta previa aproximada (sin la dirección exacta del comensal) */
+  km: number | null; cocina_aprox: { lat: number; lng: number } | null; destino_aprox: { lat: number; lng: number } | null
+}
+/** El pedido que el repartidor tomó: aquí sí van la dirección y el teléfono (mientras esté activo) */
+export interface MiRuta {
+  id: string; code: string; status: OrderStatus; mamita: string; mamita_direccion: string; mamita_telefono: string; zona_recojo: string
+  cocina_lat: number | null; cocina_lng: number | null; comensal: string; comensal_telefono: string; comensal_direccion: string
+  comensal_lat: number | null; comensal_lng: number | null; zona_comensal: string; notas: string
+  tramo: number | null; tarifa: number; tomado_at: string | null; hora_recojo: string | null; platos: number
+}
+export interface EntregaHist { id: string; code: string; mamita: string; zona_comensal: string; hora_recojo: string | null; hora_entrega: string | null; tarifa: number; tramo: number | null; a_tiempo: boolean }
+export interface ResumenRepartidor { entregas: number; total_tarifas: number; a_tiempo: number; puntualidad: number | null }
+export interface RepartidorAdmin {
+  id: string; full_name: string; phone: string; aliado: string; placa: string; estado_cuenta: EstadoCuenta; created_at: string
+  entregas: number; a_tiempo: number; tarifas: number; activo: string | null
+}
+export interface ReporteReparto { id: number; code: string; motivo: MotivoReporte; nota: string; resuelto: boolean; repartidor: string; created_at: string }
+export interface AdminRepartidores { repartidores: RepartidorAdmin[]; reportes: ReporteReparto[]; entregas_aliados: number; entregas_a_tiempo: number }
+export type Ubicacion = { lat: number; lng: number } | null

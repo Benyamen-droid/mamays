@@ -6,9 +6,14 @@
 import type { Api, ImageKind } from './api'
 import type {
   AdminDatos, AdminPedido, AppNotification, CierreModo, InteraccionTipo, Reputacion, Dish, DishView, Extra, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput,
-  PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto } from '../lib/types'
-import { blobToDataUrl, codigoPedido, expValida, luhn, sleep, uid } from '../lib/format'
-import { MOTIVOS_PAGO, RESERVA_MINUTOS, ZONA_COORDS } from '../lib/constants'
+  PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto, Mensaje, Conversacion, CotizacionDelivery, TramoTarifa, EstadoEvento, Evento, NuevoEvento,
+  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin, AccionAdmin,
+  PedidoListo, MiRuta, EntregaHist, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion, RepartidorAdmin } from '../lib/types'
+import { blobToDataUrl, codigoPedido, expValida, horarioTexto, luhn, sleep, uid } from '../lib/format'
+import { MOTIVOS_PAGO, RESERVA_MINUTOS, ZONA_COORDS, comisionDe } from '../lib/constants'
+import { haversineKm } from '../lib/route'
+import { tarifaAliado } from '../lib/delivery'
+import { responderLocal } from '../lib/ollitaSaber'
 import { kitchenArt } from './demoArt'
 import { PHOTOS, aFotoLocal, photoUrl, type RealPhoto } from './realPhotos'
 import { ahoraConfiable, sincronizarReloj } from '../lib/reloj'
@@ -20,7 +25,8 @@ type CRating = { id: string; order_id: string; mamita_id: string; comensal_id: s
 type Interaccion = { id: number; user_id: string | null; tipo: string; ref_id: string | null; detalle: Record<string, unknown>; created_at: string }
 interface DB {
   v: number
-  config: { comision_pct: number; cierre_modo: CierreModo; hora_cierre: string; comision_plato: number; contacto: Contacto }
+  config: { comision_pct: number; cierre_modo: CierreModo; hora_cierre: string; comision_plato: number; contacto: Contacto; tarifa_delivery?: TramoTarifa[] }
+  cotizaciones?: (CotizacionDelivery & { id: string; comensal_id: string; lat: number; lng: number; at: number })[]
   comensalRatings: CRating[]
   interactions: Interaccion[]
   points: Ledger[]
@@ -31,13 +37,29 @@ interface DB {
   notifications: AppNotification[]
   favorites: Record<string, string[]>
   reviews: Review[]
+  mensajes: Mensaje[]
+  eventos?: Evento[]
+  /** v6.0 · Supervisor */
+  banners?: Banner[]
+  adminLog?: AccionAdmin[]
+  premios?: PremioAdmin[]
+  monedas?: { por_sol: number; bono_primera: number }
+  /** v7.0 · reportes de los repartidores */
+  reportesReparto?: { id: number; order_id: string; repartidor_id: string; motivo: MotivoReporte; nota: string; resuelto: boolean; created_at: string }[]
   session: string | null
 }
 
 // Los datos del modo demo se guardan SIEMPRE con la misma clave: al actualizar la app se MIGRAN, no se borran
 const KEY = 'mamays-demo'
 const LEGACY_KEYS = ['mamays-demo-v5', 'mamays-demo-v4']
-const DB_V = 8
+/** v7.0 · números con los que entran los repartidores (uno por servicio aliado) */
+const NUMEROS_REPARTIDOR = ['924666206', '994323818']
+const DB_V = 13
+/** v7.0 · cada repartidor de ejemplo tiene SU contraseña (solo en la demo) */
+const CLAVE_REPARTIDOR: Record<string, string> = { '994323818': 'deliboy994', '924666206': 'nodo924' }
+const BANNER_DEMO: Banner = { id: 'b-inicio', titulo: 'Hoy se come rico, como en casa ❤️', texto: 'Platitos caseros de las mamitas de Puno, recién hechos.', imagen: '', boton: 'Ver platitos', destino: 'platos', publico: 'comensal', activo: true, orden: 1 }
+/** v5.0: tabla de tarifas de delivery por km (igual que el servidor) */
+const TARIFA_DEMO: TramoTarifa[] = [{ hasta_km: 1.5, costo: 3 }, { hasta_km: 3, costo: 4 }, { hasta_km: 5, costo: 5 }, { hasta_km: 8, costo: 7 }, { hasta_km: 12, costo: 9 }]
 
 const mesLima = (ms: number) => new Date(ms - 5 * 3600_000).toISOString().slice(0, 7)
 const nombreCorto = (n: string) => { const [a, b] = n.trim().split(/\s+/); return b ? `${a} ${b[0]}.` : a }
@@ -45,7 +67,7 @@ const nombreCorto = (n: string) => { const [a, b] = n.trim().split(/\s+/); retur
 /* ---------- Monedas Mamays: mismos premios y niveles que el servidor ---------- */
 export const REWARDS: Reward[] = [
   { id: 'dcto3', role: 'comensal', name: 'S/ 3 de descuento', description: 'Cupón para tu próximo pedido. Lo asume MAMAYS: la mamita cobra completo.', cost: 120, kind: 'descuento', value: 3, sort: 1 },
-  { id: 'delivery', role: 'comensal', name: 'Delivery gratis', description: 'No pagas el delivery en tu próximo pedido.', cost: 90, kind: 'delivery_gratis', value: 0, sort: 2 },
+  { id: 'delivery', role: 'comensal', name: 'Delivery gratis', description: 'MAMAYS te devuelve el costo del delivery como descuento en tus platitos (el delivery se paga al aliado).', cost: 90, kind: 'delivery_gratis', value: 0, sort: 2 },
   { id: 'dcto5', role: 'comensal', name: 'S/ 5 de descuento', description: 'Cupón para tu próximo pedido.', cost: 190, kind: 'descuento', value: 5, sort: 3 },
   { id: 'tomatodo', role: 'comensal', name: 'Tomatodo MAMAYS', description: 'Obsequio: te contactamos para entregártelo en Puno.', cost: 400, kind: 'obsequio', value: 0, sort: 4 },
   { id: 'tapers', role: 'mamita', name: 'Kit de 50 tápers biodegradables', description: 'Obsequio para tus deliveries. Te lo llevamos a tu cocina.', cost: 300, kind: 'obsequio', value: 0, sort: 1 },
@@ -78,12 +100,24 @@ const HISTORIAL_CLIENTES: { n: string; email: string; zone: string; alergias: st
 ]
 
 /** Completa los campos nuevos de datos guardados por versiones anteriores (no se pierde nada) */
+/** v4.0: lo que aporta cada platito de ejemplo (por porción) */
+const NUTRI_DEMO: Record<string, Dish['nutrition']> = {
+  'Arroz chaufa con cecina': { proteinas: 28, carbohidratos: 72, fibra: 3, grasas: 16, calorias: 560, minerales: true },
+  'Cau cau': { proteinas: 22, carbohidratos: 58, fibra: 5, grasas: 12, calorias: 450, vitaminas: true },
+  'Caldo de gallina': { proteinas: 30, carbohidratos: 40, fibra: 2, grasas: 14, calorias: 410, minerales: true },
+  'Chairo puneño': { proteinas: 26, carbohidratos: 55, fibra: 8, grasas: 10, calorias: 430, vitaminas: true, minerales: true },
+  'Kispiñas': { proteinas: 6, carbohidratos: 30, fibra: 4, grasas: 2, calorias: 160, minerales: true },
+  'Jugo de quinua': { proteinas: 5, carbohidratos: 32, fibra: 3, grasas: 3, calorias: 180, vitaminas: true },
+  'Olluquito con pollo': { proteinas: 27, carbohidratos: 60, fibra: 6, grasas: 9, calorias: 440, vitaminas: true },
+}
+
 function migrate(raw: unknown): DB | null {
   const db = raw as DB & Record<string, unknown>
   if (!db || typeof db !== 'object' || !Array.isArray(db.users) || !Array.isArray(db.dishes) || !Array.isArray(db.orders)) return null
   if ((db.v ?? 0) < 4) return null
   for (const u of db.users) u.profile = { ...blankProfile({}), ...u.profile }
-  for (const d of db.dishes) { d.extras = d.extras ?? []; d.dine_in = d.dine_in ?? false }
+  for (const d of db.dishes) { d.extras = d.extras ?? []; d.dine_in = d.dine_in ?? false; d.ingredient_icons = d.ingredient_icons ?? []; d.nutrition = d.nutrition ?? NUTRI_DEMO[d.name] ?? {} }
+  db.mensajes = db.mensajes ?? []
   for (const o of db.orders) {
     Object.assign(o, {
       delivery_lat: o.delivery_lat ?? null, delivery_lng: o.delivery_lng ?? null, pickup_lat: o.pickup_lat ?? null, pickup_lng: o.pickup_lng ?? null,
@@ -94,7 +128,8 @@ function migrate(raw: unknown): DB | null {
   }
   db.reviews = db.reviews ?? []; db.points = db.points ?? []; db.redemptions = db.redemptions ?? []
   db.favorites = db.favorites ?? {}; db.notifications = db.notifications ?? []
-  db.config = Object.assign({ comision_pct: 2, cierre_modo: 'automatico', hora_cierre: '10:00', comision_plato: 3, contacto: { whatsapp: '', horario: '', nombre: '' } }, db.config ?? {})
+  if (db.config && db.config.comision_pct === 2) db.config.comision_pct = 15 // v7.0: MAMAYS retiene el 15 %
+  db.config = Object.assign({ comision_pct: 15, cierre_modo: 'automatico', hora_cierre: '10:00', comision_plato: 3, contacto: { whatsapp: '', horario: '', nombre: '' } }, db.config ?? {})
   db.comensalRatings = db.comensalRatings ?? []; db.interactions = db.interactions ?? []
   // v2.8: las fotos de ejemplo ahora van dentro de la app
   for (const d of db.dishes) d.photos = (d.photos ?? []).map(aFotoLocal)
@@ -102,6 +137,32 @@ function migrate(raw: unknown): DB | null {
   if (!db.users.some((u) => u.profile.role === 'admin')) {
     db.users.push({ profile: blankProfile({ role: 'admin', full_name: 'Administrador MAMAYS', email: 'admin@demo.pe', onboarded: true }), password: 'demo123' })
   }
+  // v6.0: supervisor (las cuentas que ya existían quedan activas)
+  db.banners = db.banners ?? [{ ...BANNER_DEMO }]
+  db.adminLog = db.adminLog ?? []
+  db.premios = db.premios ?? REWARDS.map((r) => ({ ...r, active: true }))
+  db.monedas = db.monedas ?? { por_sol: 1, bono_primera: 20 }
+  for (const d of db.dishes) { d.oculto_admin = d.oculto_admin ?? false; d.destacado = d.destacado ?? false; d.oculto_nota = d.oculto_nota ?? '' }
+  for (const r of db.reviews) { r.oculta = r.oculta ?? false; r.reportada = r.reportada ?? false }
+  // una mamita de ejemplo esperando su revisión (para probar «Aprobar» en el panel del supervisor)
+  if (!db.users.some((u) => u.profile.email === 'rosa.revision@demo.pe')) {
+    const foto = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F27BB0"/><stop offset="1" stop-color="#D80062"/></linearGradient></defs><rect width="120" height="120" rx="60" fill="url(#g)"/><text x="60" y="76" text-anchor="middle" font-family="Arial" font-weight="700" font-size="44" fill="#fff">RC</text></svg>')
+    const [la, ln] = ZONA_COORDS['Alto Puno'] ?? ZONA_COORDS['Puno Centro']
+    db.users.push({ password: 'demo123', profile: blankProfile({ role: 'mamita', full_name: 'Rosa Condori Apaza', email: 'rosa.revision@demo.pe', phone: '955000555', zone: 'Alto Puno', avatar_url: foto,
+      birth_date: '1968-03-14', bio: 'Cocino trucha frita, chairo y caldo de cabeza como me enseñó mi mamá en Chucuito.', home_description: 'Cocina amplia con fogón a gas, mesa para 4 y todo limpiecito.',
+      yape_name: 'Rosa Condori A.', yape_phone: '955000555', house_rules: ['Lavarse las manos al llegar'], lat: la, lng: ln, onboarded: true, bienvenida_vista: true,
+      estado_cuenta: 'en_revision', registro_enviado_at: new Date(Date.now() - 3 * 3600_000).toISOString() }) })
+  }
+  // v7.0 · repartidores aliados de ejemplo (DeliBoy y Nodo Delivery), ya aprobados
+  if ((db.v ?? 0) < 12) db.users = db.users.filter((u) => u.profile.role !== 'repartidor' || NUMEROS_REPARTIDOR.includes(u.profile.phone))
+  if (!db.users.some((u) => u.profile.role === 'repartidor')) {
+    // entran con el número de su servicio y eligen su servicio al ingresar
+    db.users.push({ password: CLAVE_REPARTIDOR['994323818'], profile: blankProfile({ role: 'repartidor', full_name: 'Repartidor DeliBoy', email: 'cel994323818@mamays.app', phone: '994323818', aliado: '', placa: '', onboarded: true, bienvenida_vista: false }) })
+    db.users.push({ password: CLAVE_REPARTIDOR['924666206'], profile: blankProfile({ role: 'repartidor', full_name: 'Repartidor Nodo Delivery', email: 'cel924666206@mamays.app', phone: '924666206', aliado: '', placa: '', onboarded: true, bienvenida_vista: false }) })
+  }
+  // v13: las cuentas de ejemplo que aún tenían la clave común reciben su propia contraseña
+  if ((db.v ?? 0) < 13) for (const u of db.users) if (u.profile.role === 'repartidor' && u.password === 'demo123' && CLAVE_REPARTIDOR[u.profile.phone]) u.password = CLAVE_REPARTIDOR[u.profile.phone]
+  db.reportesReparto = db.reportesReparto ?? []
   db.v = DB_V
   return db
 }
@@ -113,7 +174,8 @@ function blankProfile(p: Partial<Profile>): Profile {
     id: uid(), role: 'comensal', full_name: '', email: '', phone: '', zone: 'Puno Centro', address: '',
     allergies: [], other_allergies: '', preferences: '', avoid_foods: '', public_zone_label: '', bio: '',
     home_description: '', show_home: false, home_photos: [], avatar_url: '', yape_name: '', yape_phone: '',
-    lat: null, lng: null, home_lat: null, home_lng: null, house_rules: [], onboarded: false, bienvenida_vista: false, plin_name: '', plin_phone: '', ...p,
+    lat: null, lng: null, home_lat: null, home_lng: null, house_rules: [], onboarded: false, bienvenida_vista: false, plin_name: '', plin_phone: '',
+    estado_cuenta: 'activa', revision_nota: '', registro_enviado_at: null, aprobada_at: null, ...p,
   }
 }
 
@@ -153,13 +215,13 @@ function seed(): DB {
   const [juana, teo, marta, elena] = mamitas.map((m) => m.profile.id)
 
   const comensal = mk({ role: 'comensal', full_name: 'Comensal Demo', zone: 'Puno Centro', address: 'Av. El Sol 450',
-    phone: '987654321', allergies: ['Maní'] }, 'comensal@demo.pe')
+    phone: '987654321', allergies: ['Maní'], rango_edad: '21-25' }, 'comensal@demo.pe')
 
   let n = 0
   const d = (mamita_id: string, name: string, price: number, portions: number, photo: RealPhoto, extra: Partial<Dish>): Dish => ({
     id: uid(), mamita_id, name, description: '', category: 'Tradicional', price, portions, ingredients: '',
     allergens: [], tags: [], delivery_mode: 'ambos', delivery_cost: 3, available_from: '11:30', available_to: '15:00',
-    conservation: 'Consumir fresco', photos: [photoUrl(photo)], paused: false, extras: [], dine_in: false, created_at: iso(++n * 60000), ...extra,
+    conservation: 'Consumir fresco', photos: [photoUrl(photo)], paused: false, extras: [], dine_in: false, ingredient_icons: [], nutrition: NUTRI_DEMO[name] ?? {}, created_at: iso(++n * 60000), ...extra,
   })
   const dishes: Dish[] = [
     d(juana, 'Arroz chaufa con cecina', 12, 4, PHOTOS.chaufa, { description: 'Chaufa al wok con cecina, huevo y plátano frito, como en casa.',
@@ -239,7 +301,7 @@ function seed(): DB {
     points.push({ id: uid(), user_id: mamitaId(mam), delta: total, reason: 'venta', detail: 'Venta entregada', order_id: null, created_at: at })
   })
   // ---- Historial de ventas de ~2 meses (para el panel del administrador): comensales de ejemplo con hábitos distintos ----
-  const clientes = HISTORIAL_CLIENTES.map((c) => ({ ...c, user: mk({ role: 'comensal', full_name: c.n, zone: c.zone, allergies: c.alergias, phone: '9' + String(10000000 + c.n.length * 7919).slice(0, 8) }, c.email) }))
+  const clientes = HISTORIAL_CLIENTES.map((c) => ({ ...c, user: mk({ role: 'comensal', full_name: c.n, zone: c.zone, allergies: c.alergias, rango_edad: '26-30', phone: '9' + String(10000000 + c.n.length * 7919).slice(0, 8) }, c.email) }))
   let semilla = 20261126
   const rnd = () => { semilla = (semilla * 1103515245 + 12345) % 2147483648; return semilla / 2147483648 }
   const elegir = <T,>(xs: T[], pesos: number[]) => { let r = rnd() * pesos.reduce((a, b) => a + b, 0); for (let i = 0; i < xs.length; i++) { r -= pesos[i]; if (r <= 0) return xs[i] } return xs[xs.length - 1] }
@@ -276,7 +338,7 @@ function seed(): DB {
         status, mode, payment_method, subtotal, delivery_cost, total, discount: 0, coupon_id: null, items, guests: mode === 'en_casa' ? (c.tipo === 'familia' ? 3 : 1) : 1,
         delivery_address: mode === 'delivery' ? 'Dirección de ejemplo' : '', pickup_address: mode === 'delivery' ? '' : m.address,
         payment_id: '', payment_detail: '', paid_at: null, rating: status === 'entregado' && rnd() < 0.6 ? (rnd() < 0.75 ? 5 : 4) : null, review: '',
-        comision: status === 'entregado' ? Math.min(subtotal, 3 * items.reduce((a, i) => a + i.qty, 0)) : null, history: [{ status, at: at.toISOString() }], created_at: at.toISOString(),
+        comision: status === 'entregado' ? comisionDe(subtotal) : null, history: [{ status, at: at.toISOString() }], created_at: at.toISOString(),
         terms_accepted_at: mode === 'en_casa' ? at.toISOString() : null, receiver_name: c.n, receiver_phone: '' })
       if (status === 'entregado') {
         points.push({ id: uid(), user_id: c.user.profile.id, delta: Math.floor(total), reason: 'compra', detail: 'Pedido entregado', order_id: id, created_at: at.toISOString() },
@@ -331,7 +393,7 @@ function seed(): DB {
   for (const r of comensalRatings) ev(r.mamita_id, 'calificacion_comensal', r.comensal_id, r.created_at, { tenedores: r.rating })
   const interactions = inter.sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 2500).map((x, i, arr) => ({ ...x, id: arr.length - i }))
 
-  return { v: DB_V, users: [...mamitas, comensal, ...clientes.map((c) => c.user), admin], dishes, orders, notifications: [], favorites: {}, reviews, points, redemptions: [], config: { comision_pct: 2, cierre_modo: 'automatico', hora_cierre: '10:00', comision_plato: 3, contacto: { whatsapp: '', horario: '', nombre: '' } }, comensalRatings, interactions, session: null }
+  return { v: DB_V, users: [...mamitas, comensal, ...clientes.map((c) => c.user), admin], dishes, orders, notifications: [], favorites: {}, reviews, points, redemptions: [], config: { comision_pct: 15, cierre_modo: 'automatico', hora_cierre: '10:00', comision_plato: 3, contacto: { whatsapp: '', horario: '', nombre: '' } }, comensalRatings, interactions, mensajes: [], session: null }
 }
 
 export class LocalApi implements Api {
@@ -352,7 +414,7 @@ export class LocalApi implements Api {
         if (raw) { db = migrate(JSON.parse(raw)); if (db) break }
       }
     } catch { db = null }
-    this.db = db ?? seed()
+    this.db = db ?? migrate(seed())!
     void sincronizarReloj()
     // Tiempo real en el modo demo: si otra pestaña/ventana de la app cambia algo (por ejemplo, la mamita
     // marca “salió”), esta se entera AL INSTANTE (evento storage del navegador) y avisa a la pantalla.
@@ -417,11 +479,8 @@ export class LocalApi implements Api {
   /** Cierre de pedidos en hora de Perú (UTC−5). En modo demo no hay servidor propio: se usa la hora de internet
    *  (o, sin internet, la más avanzada que ya vio el celular), nunca la que el usuario ponga a mano. */
   private abierto() {
-    const c = this.db.config
-    if (c.cierre_modo === 'abierto') return true
-    if (c.cierre_modo === 'cerrado') return false
-    const hhmmss = new Date(ahoraConfiable() - 5 * 3600_000).toISOString().slice(11, 19)
-    return hhmmss < (c.hora_cierre.length === 5 ? c.hora_cierre + ':00' : c.hora_cierre)
+    // v7.0: los pedidos están abiertos todo el tiempo
+    return true
   }
   private log(user_id: string | null, tipo: string, ref_id: string | null = null, detalle: Record<string, unknown> = {}) {
     const ult = this.db.interactions[0]?.id ?? 0
@@ -440,14 +499,15 @@ export class LocalApi implements Api {
   private abonarMonedasPedido(o: Order) {
     const entregados = (f: (x: Order) => boolean) => this.db.orders.filter((x) => x.status === 'entregado' && x.id !== o.id && f(x)).length
     const cc = entregados((x) => x.comensal_id === o.comensal_id)
-    const pc = Math.max(1, Math.floor(o.total * nivelDe('comensal', cc).mult))
-    if (this.abonar(o.comensal_id, pc, 'compra', `Pedido ${o.code}`, o.id)) {
+    const tasa = this.db.monedas?.por_sol ?? 1, bono = this.db.monedas?.bono_primera ?? 20
+    const pc = Math.floor(o.total * tasa * nivelDe('comensal', cc).mult)
+    if (pc > 0 && this.abonar(o.comensal_id, pc, 'compra', `Pedido ${o.code}`, o.id)) {
       this.notify(o.comensal_id, `🪙 +${pc} monedas Mamays`, `Ganaste ${pc} monedas por tu pedido ${o.code}. ¡Canjéalas por premios!`, o.id)
     }
-    if (cc === 0) this.abonar(o.comensal_id, 20, 'primera_compra', 'Bono de primera compra', o.id)
+    if (cc === 0 && bono > 0) this.abonar(o.comensal_id, bono, 'primera_compra', 'Bono de primera compra', o.id)
     const cm = entregados((x) => x.mamita_id === o.mamita_id)
-    const pm = Math.max(1, Math.floor(o.subtotal * nivelDe('mamita', cm).mult))
-    if (this.abonar(o.mamita_id, pm, 'venta', `Venta ${o.code}`, o.id)) {
+    const pm = Math.floor(o.subtotal * tasa * nivelDe('mamita', cm).mult)
+    if (pm > 0 && this.abonar(o.mamita_id, pm, 'venta', `Venta ${o.code}`, o.id)) {
       this.notify(o.mamita_id, `🪙 +${pm} monedas Mamays`, `Ganaste ${pm} monedas por tu venta ${o.code}.`, o.id)
     }
   }
@@ -486,7 +546,10 @@ export class LocalApi implements Api {
   // ---------- Sesión ----------
   async currentProfile() { const u = this.db.users.find((x) => x.profile.id === this.sesion); return this.delay(u ? u.profile : null, 0) }
   async signIn(email: string, password: string) {
+    // las mamás entran con su celular: «mamayspuno+cel955000111@…» → se busca por su número
+    const cel = email.match(/\+cel(9\d{8})@/i)?.[1]
     const u = this.db.users.find((x) => x.profile.email.toLowerCase() === email.trim().toLowerCase())
+      ?? (cel ? this.db.users.find((x) => x.profile.role === 'mamita' && x.profile.phone.replace(/\D/g, '') === cel) : undefined)
     if (!u || u.password !== password) throw new Error('Invalid login credentials')
     this.sesion = u.profile.id; this.save()
     return this.delay(u.profile)
@@ -495,10 +558,20 @@ export class LocalApi implements Api {
     const email = input.email.trim().toLowerCase()
     if (this.db.users.some((x) => x.profile.email === email)) throw new Error('User already registered')
     if (input.password.length < 6) throw new Error('Password should be at least 6 characters')
+    // una mamita por celular (como en el servidor)
+    const cel = (input.profile.phone ?? '').replace(/\D/g, '')
+    if (input.role === 'mamita' && cel && this.db.users.some((x) => x.profile.role === 'mamita' && x.profile.phone.replace(/\D/g, '') === cel)) throw new Error('Database error saving new user')
     // como en el servidor: al registrarse solo se puede ser comensal o mamita (nunca admin)
-    const profile = blankProfile({ ...input.profile, role: input.role === 'mamita' ? 'mamita' : 'comensal', email })
+    // v7.0: el repartidor entra con el número de su servicio (Nodo Delivery o DeliBoy)
+    const celRep = (input.profile.phone ?? '').replace(/\D/g, '').slice(-9)
+    if (input.role === 'repartidor' && !NUMEROS_REPARTIDOR.includes(celRep)) throw new Error('REPARTIDOR_NUMERO_NO_AUTORIZADO')
+    if (input.role === 'repartidor' && this.db.users.some((x) => x.profile.role === 'repartidor' && x.profile.phone.replace(/\D/g, '') === celRep)) throw new Error('Database error saving new user')
+    const rol: Role = input.role === 'mamita' ? 'mamita' : input.role === 'repartidor' ? 'repartidor' : 'comensal'
+    const profile = blankProfile({ ...input.profile, role: rol, email })
+    // v7.0 · repartidor aliado: su aliado y la placa; queda «en revisión» hasta que el supervisor lo apruebe
+    if (rol === 'repartidor') { profile.phone = celRep; profile.aliado = ''; profile.bienvenida_vista = false; profile.placa = (input.profile.placa ?? '').trim().toUpperCase().slice(0, 10); profile.estado_cuenta = 'en_revision' }
     const [la, ln] = ZONA_COORDS[profile.zone] ?? ZONA_COORDS['Puno Centro']
-    if (profile.role === 'mamita') { profile.lat = la; profile.lng = ln }
+    if (profile.role === 'mamita') { profile.lat = la; profile.lng = ln; profile.estado_cuenta = 'en_registro' }
     this.db.users.push({ profile, password: input.password })
     this.sesion = profile.id; this.save()
     return this.delay({ profile, needsConfirmation: false })
@@ -506,6 +579,35 @@ export class LocalApi implements Api {
   async signOut() { this.sesion = null; this.save() }
   // Demo: el código de recuperación siempre es 123456 (no se envían correos)
   private recuperando: string | null = null
+  // v4.1 · mamita con celular (en el demo se busca por su número)
+  private mamitaPorCelular(celular: string) {
+    const cel = celular.replace(/\D/g, '')
+    return this.db.users.find((x) => (x.profile.role === 'mamita' || x.profile.role === 'repartidor') && (x.profile.phone.replace(/\D/g, '') === cel || x.profile.email.includes(`+cel${cel}@`)))
+  }
+  async ingresarConCelular(celular: string, clave: string) {
+    const u = this.mamitaPorCelular(celular)
+    if (!u || u.password !== clave) throw new Error('Invalid login credentials')
+    this.sesion = u.profile.id; this.save()
+    return this.delay(u.profile)
+  }
+  async recuperarPorCelular(celular: string) {
+    const u = this.mamitaPorCelular(celular)
+    if (!u) return this.delay({ modo: 'no_existe' as const }, 200)
+    if (/\+cel9\d{8}@/i.test(u.profile.email)) return this.delay({ modo: 'whatsapp' as const }, 200)
+    const [a, d] = u.profile.email.split('@')
+    return this.delay({ modo: 'correo' as const, pista: `${a.slice(0, 1)}${'•'.repeat(Math.max(3, Math.min(6, a.length - 1)))}@${d}` }, 300)
+  }
+  async verificarCodigoCelular(celular: string, codigo: string) {
+    const u = this.mamitaPorCelular(celular)
+    if (!u || codigo.replace(/\D/g, '') !== '123456') throw new Error('CODIGO_INVALIDO')
+    this.recuperando = u.profile.id
+    return this.delay(undefined, 200)
+  }
+  // v4.2 · en el demo el «SMS» siempre trae el código 123456
+  async enviarCodigoSms(celular: string) {
+    return this.delay(this.mamitaPorCelular(celular) ? 'enviado' as const : 'no_existe' as const, 300)
+  }
+  async verificarCodigoSms(celular: string, codigo: string) { return this.verificarCodigoCelular(celular, codigo) }
   async verificarCodigoRecuperacion(email: string, codigo: string) {
     const u = this.db.users.find((x) => x.profile.email === email.trim().toLowerCase())
     if (!u || codigo.replace(/\D/g, '') !== '123456') throw new Error('CODIGO_INVALIDO')
@@ -526,8 +628,8 @@ export class LocalApi implements Api {
   }
   async updateProfile(patch: Partial<Profile>) {
     const me = this.me()
-    const { id: _i, role: _r, email: _e, ...rest } = patch
-    void _i; void _r; void _e
+    const { id: _i, role: _r, email: _e, estado_cuenta: _ec, revision_nota: _rn, registro_enviado_at: _re, aprobada_at: _ap, ...rest } = patch
+    void _i; void _r; void _e; void _ec; void _rn; void _re; void _ap
     if (rest.house_rules) {
       const r = rest.house_rules.map((x) => x.trim()).filter(Boolean)
       if (r.length > 12 || r.some((x) => x.length < 3 || x.length > 120)) throw new Error('NORMAS_INVALIDAS')
@@ -541,17 +643,21 @@ export class LocalApi implements Api {
   }
 
   // ---------- Catálogo ----------
-  async listDishes() { this.expire(); return this.delay(this.db.dishes.filter((d) => !d.paused).map((d) => this.view(d))) }
+  private mamitaActiva(id: string) { return this.db.users.find((u) => u.profile.id === id)?.profile.estado_cuenta === 'activa' }
+  async listDishes() { this.expire(); return this.delay(this.db.dishes.filter((d) => !d.paused && !d.oculto_admin && this.mamitaActiva(d.mamita_id)).map((d) => this.view(d))) }
   async getDish(id: string) { this.expire(); const d = this.db.dishes.find((x) => x.id === id); return this.delay(d ? this.view(d) : null) }
-  async listMamitas() { return this.delay(this.db.users.filter((u) => u.profile.role === 'mamita').map((u) => this.pub(u.profile))) }
-  async getMamita(id: string) { const u = this.db.users.find((x) => x.profile.id === id && x.profile.role === 'mamita'); return this.delay(u ? this.pub(u.profile) : null) }
+  async listMamitas() { return this.delay(this.db.users.filter((u) => u.profile.role === 'mamita' && u.profile.estado_cuenta === 'activa').map((u) => this.pub(u.profile))) }
+  async getMamita(id: string) { const u = this.db.users.find((x) => x.profile.id === id && x.profile.role === 'mamita' && x.profile.estado_cuenta === 'activa'); return this.delay(u ? this.pub(u.profile) : null) }
 
   // ---------- Mamita ----------
   async listMyDishes() { const me = this.me(); this.expire(); return this.delay(this.db.dishes.filter((d) => d.mamita_id === me.id).map((d) => this.view(d))) }
   async saveDish(input: Partial<Dish>) {
     const me = this.me()
     if (me.role !== 'mamita') throw new Error('Solo las mamitas pueden publicar platos.')
+    if (!input.id && me.estado_cuenta !== 'activa') throw new Error('new row violates row-level security policy for table "dishes"')
     if (!input.ingredients || input.ingredients.trim().length < 3) throw new Error('Los ingredientes son obligatorios.')
+    if (input.ingredient_icons && input.ingredient_icons.length > 24) throw new Error('Elige hasta 24 ingredientes.')
+    if (input.nutrition && Object.values(input.nutrition).some((v) => typeof v === 'number' && !(v >= 0 && v <= 2000))) throw new Error('Revisa lo que aporta tu platito: números entre 0 y 2000.')
     if (input.delivery_mode !== 'recojo' && (input.delivery_cost == null || input.delivery_cost < 0)) throw new Error('Indica un costo de delivery válido.')
     if (input.extras && (input.extras.length > 10 || input.extras.some((x) => x.name.trim().length < 2 || !(x.price >= 0 && x.price <= 50)))) {
       throw new Error('Revisa los extras: nombre de al menos 2 letras y precio entre S/ 0 y S/ 50.')
@@ -561,7 +667,7 @@ export class LocalApi implements Api {
     if (!d) {
       d = { id: uid(), mamita_id: me.id, name: '', description: '', category: 'Tradicional', price: 0, portions: 0, ingredients: '',
         allergens: [], tags: [], delivery_mode: 'ambos', delivery_cost: null, available_from: '11:30', available_to: '15:00',
-        conservation: '', photos: [], paused: false, extras: [], dine_in: false, created_at: new Date().toISOString() }
+        conservation: '', photos: [], paused: false, extras: [], dine_in: false, ingredient_icons: [], nutrition: {}, created_at: new Date().toISOString() }
       this.db.dishes.unshift(d)
       this.log(me.id, 'plato_publicado', d.id, { nombre: input.name, precio: input.price })
     } else if (input.paused !== undefined && input.paused !== d.paused) this.log(me.id, input.paused ? 'plato_pausado' : 'plato_activado', d.id)
@@ -588,12 +694,11 @@ export class LocalApi implements Api {
     if (groups.length > 5) throw new Error('DEMASIADAS_MAMITAS')
     if (new Set(groups.map((g) => g.mamita_id)).size !== groups.length) throw new Error('MAMITA_REPETIDA')
     if (groups.length > 1 && comun.mode === 'en_casa') throw new Error('EN_CASA_UNA_MAMITA')
-    if (groups.length > 1 && ['yape_manual', 'plin_manual'].includes(comun.payment_method)) throw new Error('YAPE_MANUAL_UNA_MAMITA')
     // todo o nada: si una mamita falla (stock, cierre…), no se crea ningún pedido
     const copia = structuredClone(this.db)
     try {
       this.grupoActual = groups.length > 1 ? uid() : null
-      const ids = groups.map((g, i) => this.crearPedido({ ...comun, coupon: i === 0 ? comun.coupon : null, mamita_id: g.mamita_id, items: g.items }))
+      const ids = groups.map((g, i) => this.crearPedido({ ...comun, coupon: i === 0 ? comun.coupon : null, mamita_id: g.mamita_id, items: g.items, cotizacion: g.cotizacion ?? null } as PlaceOrderInput))
       this.save()
       return this.delay(ids)
     } catch (e) { this.db = copia; throw e } finally { this.grupoActual = null }
@@ -611,6 +716,9 @@ export class LocalApi implements Api {
     this.expire()
     const mamita = this.db.users.find((u) => u.profile.id === input.mamita_id && u.profile.role === 'mamita')?.profile
     if (!mamita) throw new Error('MAMITA_NO_EXISTE')
+    if (mamita.estado_cuenta !== 'activa') throw new Error('MAMITA_NO_DISPONIBLE')
+    if (me.estado_cuenta === 'suspendida') throw new Error('CUENTA_SUSPENDIDA')
+    for (const it of input.items) { const dd = this.db.dishes.find((x) => x.id === it.dish_id); if (dd?.oculto_admin) throw new Error(`PLATO_PAUSADO:${dd.name}`) }
     if (!input.items.length) throw new Error('CARRITO_VACIO')
     if (!['delivery', 'recojo', 'en_casa'].includes(input.mode)) throw new Error('MODALIDAD_INVALIDA')
     if (input.mode === 'delivery' && input.delivery_address.trim().length < 5) throw new Error('FALTA_DIRECCION')
@@ -644,9 +752,24 @@ export class LocalApi implements Api {
     })
     const now = new Date()
     if (!['yape', 'tarjeta', 'yape_manual', 'plin_manual', 'efectivo'].includes(input.payment_method)) throw new Error('PAGO_INVALIDO')
+    // v7.0: todos los pagos llegan al Plin de MAMAYS
+    if (input.payment_method !== 'plin_manual') throw new Error('PAGO_SOLO_PLIN_MAMAYS')
+    const aliado = input.aliado ?? '', zona = input.zona ?? ''
+    if (input.mode === 'delivery') {
+      if (!['nodo', 'deliboy'].includes(aliado)) throw new Error('ELIGE_ALIADO_DELIVERY')
+      if (!['naranja', 'verde', 'azul', 'amarilla', 'muy_alejada'].includes(zona)) throw new Error('ELIGE_ZONA_DELIVERY')
+      const t = tarifaAliado(aliado, zona)
+      if (t == null) throw new Error('ALIADO_SIN_COBERTURA')
+      delivery = t
+    }
     const dl = input.delivery_lat ?? null, dg = input.delivery_lng ?? null
     if ((dl == null) !== (dg == null) || (dl != null && !(dl >= -18.6 && dl <= 0.1 && dg! >= -81.5 && dg! <= -68.5))) throw new Error('UBICACION_INVALIDA')
-    const status: OrderStatus = input.payment_method === 'efectivo' ? 'enviado' : 'reservado'
+    // v5.0: delivery por distancia (cotización vigente para esa dirección; si no, cálculo propio)
+    let delivery_km: number | null = null
+    if (input.mode === 'delivery' && dl != null && dg != null && mamita.lat != null && mamita.lng != null) {
+      delivery_km = Math.round(haversineKm({ lat: mamita.lat, lng: mamita.lng }, { lat: dl, lng: dg }) * 1.35 * 10) / 10
+    }
+    const status: OrderStatus = 'reservado' // v7.0: siempre se paga antes (Plin a MAMAYS)
     // cupón de monedas Mamays
     let discount = 0
     const cupon = input.coupon ? this.db.redemptions.find((r) => r.id === input.coupon && r.user_id === me.id) : undefined
@@ -654,13 +777,17 @@ export class LocalApi implements Api {
       if (!cupon || cupon.status !== 'activo' || !['descuento', 'delivery_gratis'].includes(cupon.kind)) throw new Error('CUPON_INVALIDO')
       if (cupon.kind === 'delivery_gratis') {
         if (input.mode !== 'delivery') throw new Error('CUPON_SOLO_DELIVERY')
-        discount = delivery
+        // v7.0: el delivery se paga directo al aliado; MAMAYS devuelve ese monto como descuento en los platitos
+        discount = Math.min(delivery, subtotal)
       } else discount = Math.min(cupon.value, subtotal)
     }
     const o: Order = {
       id: uid(), code: codigoPedido(), comensal_id: me.id, comensal_name: me.full_name, mamita_id: mamita.id,
       mamita_name: mamita.full_name, status, mode: input.mode, payment_method: input.payment_method, subtotal,
-      delivery_cost: delivery, total: subtotal + delivery - discount, discount, coupon_id: cupon?.id ?? null, group_id: this.grupoActual, aviso_salida_at: null, delivery_address: input.mode === 'delivery' ? input.delivery_address.trim() : '', pickup_address: '',
+      delivery_cost: delivery, delivery_km, total: subtotal - discount + (input.mode === 'delivery' ? 0 : delivery), discount, delivery_pago_directo: input.mode === 'delivery',
+      // v7.0: tramo y tarifa del delivery en columnas aparte (no entran al 15 % ni al 85 %)
+      tramo: input.mode === 'delivery' ? this.tramoDe(zona) : null, tarifa_delivery: input.mode === 'delivery' ? delivery : 0,
+      repartidor_id: null, repartidor_nombre: '', tomado_at: null, hora_recojo: null, ubicacion_recojo: null, hora_entrega: null, ubicacion_entrega: null, coupon_id: cupon?.id ?? null, group_id: this.grupoActual, aviso_salida_at: null, delivery_address: input.mode === 'delivery' ? input.delivery_address.trim() : '', pickup_address: '',
       delivery_lat: input.mode === 'delivery' ? input.delivery_lat ?? null : null, delivery_lng: input.mode === 'delivery' ? input.delivery_lng ?? null : null,
       pickup_lat: null, pickup_lng: null,
       receiver_name: input.receiver_name.trim() || me.full_name, receiver_phone: input.receiver_phone.trim() || me.phone,
@@ -669,15 +796,201 @@ export class LocalApi implements Api {
       reserved_until: status === 'reservado' ? new Date(now.getTime() + RESERVA_MINUTOS * 60000).toISOString() : null,
       history: [{ status, at: now.toISOString() }], rating: null, review: '', items, created_at: now.toISOString(),
       guests, terms_accepted_at: input.mode === 'en_casa' ? now.toISOString() : null,
+      codigo_pago: '', delivery_aliado: input.mode === 'delivery' ? aliado : '', delivery_zona: input.mode === 'delivery' ? zona : '',
+      delivery_zona_detectada: input.mode === 'delivery' ? input.zona_detectada ?? '' : '',
     }
     this.db.orders.unshift(o)
     if (cupon) { cupon.status = 'usado'; cupon.order_id = o.id; cupon.used_at = now.toISOString() }
     if (input.mode === 'en_casa') o.house_rules = [...(mamita.house_rules ?? [])]
     this.log(me.id, 'pedido_creado', o.id, { codigo: o.code, mamita: mamita.id, modalidad: o.mode, pago: o.payment_method, grupo: o.group_id })
-    if (status === 'enviado') this.notify(mamita.id, '¡Nuevo pedido!', `${me.full_name} pidió (${o.code}), pago en efectivo.`, o.id)
     return o.id
   }
-  async submitVoucher(orderId: string, ref: string) {
+  /* ---------- v7.0 · Repartidor aliado (igual que el servidor) ---------- */
+  private repartidorYo() {
+    const me = this.me()
+    if (me.role !== 'repartidor') throw new Error('SOLO_REPARTIDOR')
+    if (me.estado_cuenta !== 'activa') throw new Error('REPARTIDOR_NO_ACTIVO')
+    return me
+  }
+  private seudonimo(nombre: string) {
+    const [a, b] = nombre.trim().split(/\s+/)
+    return `Mamá ${a ?? ''}${b ? ` ${b[0]}.` : ''}`
+  }
+  private aTiempo(iso: string | null | undefined) {
+    if (!iso) return false
+    const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso))
+    const m = Number(p.find((x) => x.type === 'hour')?.value) * 60 + Number(p.find((x) => x.type === 'minute')?.value)
+    return m >= 12 * 60 + 30 && m <= 13 * 60 + 30
+  }
+  private kmAprox(a: number | null, b: number | null, c: number | null, d: number | null) {
+    if (a == null || b == null || c == null || d == null) return null
+    return Math.round(haversineKm({ lat: a, lng: b }, { lat: c, lng: d }) * 1.35 * 10) / 10
+  }
+  async repartidorElegirAliado(aliado: 'nodo' | 'deliboy') {
+    const v = this.me()
+    if (v.role !== 'repartidor') throw new Error('SOLO_REPARTIDOR')
+    if (!['nodo', 'deliboy'].includes(aliado)) throw new Error('ALIADO_INVALIDO')
+    if (v.aliado) { if (v.aliado === aliado) return this.delay({ ...v }); throw new Error('ALIADO_YA_ELEGIDO') }
+    const debe = v.phone.replace(/\D/g, '').slice(-9) === '924666206' ? 'nodo' : v.phone.replace(/\D/g, '').slice(-9) === '994323818' ? 'deliboy' : ''
+    if (debe && debe !== aliado) throw new Error(`ALIADO_NO_CORRESPONDE:${debe}`)
+    v.aliado = aliado; this.save()
+    return this.delay({ ...v })
+  }
+  async repartidorPosicion(lat: number, lng: number) {
+    const yo = this.repartidorYo()
+    if (!this.ubic({ lat, lng })) throw new Error('UBICACION_INVALIDA')
+    for (const o of this.db.orders) if (o.repartidor_id === yo.id && o.status === 'en_camino') { o.repartidor_lat = lat; o.repartidor_lng = lng; o.posicion_at = new Date().toISOString() }
+    this.save()
+  }
+  private tramoDe(zona?: string) { return zona === 'naranja' ? 1 : zona === 'verde' ? 2 : zona === 'azul' || zona === 'amarilla' ? 3 : zona === 'muy_alejada' ? 4 : null }
+  private ubic(u: Ubicacion) { return u && Math.abs(u.lat) <= 90 && Math.abs(u.lng) <= 180 ? { lat: Math.round(u.lat * 1e6) / 1e6, lng: Math.round(u.lng * 1e6) / 1e6 } : null }
+  async repartidorListos() {
+    const yo = this.repartidorYo()
+    const out: PedidoListo[] = this.db.orders
+      .filter((o) => ['aceptado', 'preparando', 'listo'].includes(o.status) && o.mode === 'delivery' && !o.repartidor_id && o.delivery_aliado === yo.aliado)
+      .sort((a, b) => Number(b.status === 'listo') - Number(a.status === 'listo') || a.created_at.localeCompare(b.created_at))
+      .map((o) => {
+        const m = this.db.users.find((u) => u.profile.id === o.mamita_id)?.profile
+        const c = this.db.users.find((u) => u.profile.id === o.comensal_id)?.profile
+        return {
+          id: o.id, code: o.code, mamita: this.seudonimo(o.mamita_name), zona_recojo: m?.public_zone_label || m?.zone || '',
+          zona_comensal: o.delivery_zona ?? '', zona_comensal_texto: c?.zone ?? '', tramo: o.tramo ?? this.tramoDe(o.delivery_zona),
+          tarifa: o.tarifa_delivery ?? o.delivery_cost, hora_limite: '12:30 a 1:30 p. m.', platos: o.items.reduce((a, i) => a + i.qty, 0),
+          listo_at: o.hora_listo ?? [...o.history].reverse().find((h) => h.status === 'listo')?.at ?? null,
+          estado: o.status, puede_tomar: o.status === 'listo',
+          km: this.kmAprox(m?.home_lat ?? m?.lat ?? null, m?.home_lng ?? m?.lng ?? null, o.delivery_lat ?? null, o.delivery_lng ?? null),
+          cocina_aprox: (m?.home_lat ?? m?.lat) != null ? { lat: Math.round((m!.home_lat ?? m!.lat)! * 1000) / 1000, lng: Math.round((m!.home_lng ?? m!.lng)! * 1000) / 1000 } : null,
+          destino_aprox: o.delivery_lat != null && o.delivery_lng != null ? { lat: Math.round(o.delivery_lat * 100) / 100, lng: Math.round(o.delivery_lng * 100) / 100 } : null,
+        }
+      })
+    return this.delay(out)
+  }
+  async repartidorTomar(orderId: string) {
+    const yo = this.repartidorYo()
+    if (this.db.orders.some((o) => o.repartidor_id === yo.id && ['listo', 'en_camino'].includes(o.status))) throw new Error('YA_TIENES_PEDIDO')
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.repartidor_id) throw new Error('PEDIDO_YA_TOMADO')
+    if (o.status !== 'listo' || o.mode !== 'delivery' || o.delivery_aliado !== yo.aliado) throw new Error('PEDIDO_NO_DISPONIBLE')
+    o.repartidor_id = yo.id; o.repartidor_nombre = yo.full_name; o.tomado_at = new Date().toISOString()
+    this.notify(o.mamita_id, '🛵 Un repartidor va por tu pedido', `${yo.full_name} (${yo.aliado === 'nodo' ? 'Nodo Delivery' : 'DeliBoy'}) recogerá el pedido ${o.code}.`, o.id, 'repartidor_tomo')
+    this.save()
+    await this.delay(null)
+  }
+  async repartidorMiRuta() {
+    const yo = this.repartidorYo()
+    const o = this.db.orders.filter((x) => x.repartidor_id === yo.id && ['listo', 'en_camino'].includes(x.status)).sort((a, b) => (b.tomado_at ?? '').localeCompare(a.tomado_at ?? ''))[0]
+    if (!o) return this.delay(null)
+    const m = this.db.users.find((u) => u.profile.id === o.mamita_id)?.profile
+    const r: MiRuta = {
+      id: o.id, code: o.code, status: o.status, mamita: this.seudonimo(o.mamita_name), mamita_direccion: m?.address ?? '', mamita_telefono: m?.phone ?? '',
+      zona_recojo: m?.public_zone_label || m?.zone || '', cocina_lat: m?.home_lat ?? m?.lat ?? null, cocina_lng: m?.home_lng ?? m?.lng ?? null,
+      comensal: (o.receiver_name || '').split(/\s+/)[0] ?? '', comensal_telefono: o.receiver_phone, comensal_direccion: o.delivery_address,
+      comensal_lat: o.delivery_lat ?? null, comensal_lng: o.delivery_lng ?? null, zona_comensal: o.delivery_zona ?? '', notas: o.notes,
+      tramo: o.tramo ?? this.tramoDe(o.delivery_zona), tarifa: o.tarifa_delivery ?? o.delivery_cost, tomado_at: o.tomado_at ?? null, hora_recojo: o.hora_recojo ?? null,
+      platos: o.items.reduce((a, i) => a + i.qty, 0),
+    }
+    return this.delay(r)
+  }
+  async repartidorRecogi(orderId: string, u: Ubicacion) {
+    const yo = this.repartidorYo()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.repartidor_id !== yo.id) throw new Error('NO_ES_TU_PEDIDO')
+    if (o.status !== 'listo') throw new Error('TRANSICION_NO_PERMITIDA')
+    const now = new Date().toISOString()
+    o.status = 'en_camino'; o.hora_recojo = now; o.ubicacion_recojo = this.ubic(u)
+    o.history.push({ status: 'en_camino', at: now, reason: `Recogido por ${yo.full_name}` })
+    if (!o.aviso_salida_at) {
+      o.aviso_salida_at = now
+      this.notify(o.comensal_id, `🛵 ¡Tu pedido ya salió! · ${o.code}`, `${yo.full_name} (${yo.aliado === 'nodo' ? 'Nodo Delivery' : 'DeliBoy'}) ya recogió tu pedido de ${o.mamita_name}. Llega dentro de su horario de entrega.`, o.id, 'estado_en_camino')
+      this.notify(o.mamita_id, '🛵 El repartidor recogió el pedido', `${yo.full_name} ya va en camino con el pedido ${o.code}.`, o.id, 'repartidor_recogio')
+    }
+    this.save()
+    await this.delay(null)
+  }
+  async repartidorEntregue(orderId: string, u: Ubicacion) {
+    const yo = this.repartidorYo()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.repartidor_id !== yo.id) throw new Error('NO_ES_TU_PEDIDO')
+    if (o.status !== 'en_camino' || !o.hora_recojo) throw new Error('PRIMERO_RECOGI')
+    const now = new Date().toISOString()
+    o.status = 'entregado'; o.hora_entrega = now; o.ubicacion_entrega = this.ubic(u)
+    o.history.push({ status: 'entregado', at: now, reason: `Entregado por ${yo.full_name}` })
+    o.comision = comisionDe(o.subtotal, this.db.config.comision_pct)
+    this.abonarMonedasPedido(o)
+    this.notify(o.comensal_id, `🎉 ¡Pedido entregado! · ${o.code}`, `¡Buen provecho! Cuéntanos qué tal estuvo: califica a ${o.mamita_name}.`, o.id, 'estado_entregado')
+    this.notify(o.mamita_id, '✅ Pedido entregado', `${yo.full_name} entregó el pedido ${o.code}.`, o.id, 'repartidor_entrego')
+    this.save()
+    await this.delay(null)
+  }
+  async repartidorReportar(orderId: string, motivo: MotivoReporte, nota: string) {
+    const yo = this.repartidorYo()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.repartidor_id !== yo.id) throw new Error('NO_ES_TU_PEDIDO')
+    if (!['no_responde', 'direccion_incorrecta', 'no_esta_listo', 'otro'].includes(motivo)) throw new Error('MOTIVO_INVALIDO')
+    const lista = (this.db.reportesReparto = this.db.reportesReparto ?? [])
+    lista.unshift({ id: (lista[0]?.id ?? 0) + 1, order_id: o.id, repartidor_id: yo.id, motivo, nota: nota.trim().slice(0, 300), resuelto: false, created_at: new Date().toISOString() })
+    const txt = { no_responde: 'el comensal no responde', direccion_incorrecta: 'la dirección es incorrecta', no_esta_listo: 'el pedido no está listo', otro: 'otro problema' }[motivo]
+    for (const a of this.db.users.filter((x) => x.profile.role === 'admin')) this.notify(a.profile.id, `⚠️ Problema en un delivery · ${o.code}`, `${yo.full_name}: ${txt}${nota.trim() ? ' · ' + nota.trim().slice(0, 120) : ''}`, o.id, 'reporte_reparto')
+    this.save()
+    await this.delay(null)
+  }
+  async repartidorHistorial(dias: number) {
+    const yo = this.repartidorYo()
+    const desde = Date.now() - Math.max(1, Math.min(dias, 60)) * 86400_000
+    const out: EntregaHist[] = this.db.orders
+      .filter((o) => o.repartidor_id === yo.id && o.status === 'entregado' && o.hora_entrega && Date.parse(o.hora_entrega) >= desde)
+      .sort((a, b) => (b.hora_entrega ?? '').localeCompare(a.hora_entrega ?? ''))
+      .map((o) => ({ id: o.id, code: o.code, mamita: this.seudonimo(o.mamita_name), zona_comensal: o.delivery_zona ?? '', hora_recojo: o.hora_recojo ?? null, hora_entrega: o.hora_entrega ?? null, tarifa: o.tarifa_delivery ?? o.delivery_cost, tramo: o.tramo ?? null, a_tiempo: this.aTiempo(o.hora_entrega) }))
+    return this.delay(out)
+  }
+  async repartidorResumen() {
+    const yo = this.repartidorYo()
+    const es = this.db.orders.filter((o) => o.repartidor_id === yo.id && o.status === 'entregado')
+    const at = es.filter((o) => this.aTiempo(o.hora_entrega)).length
+    const r: ResumenRepartidor = { entregas: es.length, total_tarifas: Math.round(es.reduce((a, o) => a + (o.tarifa_delivery ?? o.delivery_cost), 0) * 100) / 100, a_tiempo: at, puntualidad: es.length ? Math.round((100 * at) / es.length) : null }
+    return this.delay(r)
+  }
+  async adminRepartidores() {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    const reps: RepartidorAdmin[] = this.db.users.filter((u) => u.profile.role === 'repartidor').map(({ profile: p }) => {
+      const es = this.db.orders.filter((o) => o.repartidor_id === p.id && o.status === 'entregado')
+      return {
+        id: p.id, full_name: p.full_name, phone: p.phone, aliado: p.aliado ?? '', placa: p.placa ?? '', estado_cuenta: p.estado_cuenta ?? 'activa', created_at: '',
+        entregas: es.length, a_tiempo: es.filter((o) => this.aTiempo(o.hora_entrega)).length, tarifas: es.reduce((a, o) => a + (o.tarifa_delivery ?? o.delivery_cost), 0),
+        activo: this.db.orders.find((o) => o.repartidor_id === p.id && ['listo', 'en_camino'].includes(o.status))?.code ?? null,
+      }
+    })
+    const ent = this.db.orders.filter((o) => o.status === 'entregado' && o.hora_entrega)
+    const r: AdminRepartidores = {
+      repartidores: reps,
+      reportes: (this.db.reportesReparto ?? []).map((x) => ({ id: x.id, code: this.db.orders.find((o) => o.id === x.order_id)?.code ?? '', motivo: x.motivo, nota: x.nota, resuelto: x.resuelto, repartidor: this.db.users.find((u) => u.profile.id === x.repartidor_id)?.profile.full_name ?? '', created_at: x.created_at })),
+      entregas_aliados: ent.length, entregas_a_tiempo: ent.filter((o) => this.aTiempo(o.hora_entrega)).length,
+    }
+    return this.delay(r)
+  }
+  async adminRepartidorEstado(id: string, estado: 'activa' | 'suspendida', nota = '') {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    const u = this.db.users.find((x) => x.profile.id === id && x.profile.role === 'repartidor')
+    if (!u) throw new Error('CUENTA_NO_EXISTE')
+    if (estado === 'suspendida' && nota.trim().length < 5) throw new Error('FALTA_MOTIVO')
+    const antes = u.profile.estado_cuenta
+    u.profile.estado_cuenta = estado; u.profile.revision_nota = estado === 'activa' ? '' : nota.trim()
+    this.logAdmin(estado === 'activa' ? 'aprobar_repartidor' : 'suspender_cuenta', `${u.profile.full_name} (repartidor)`, { antes, ahora: estado, nota })
+    this.notify(id, estado === 'activa' ? '🛵 ¡Tu cuenta de repartidor está activa!' : 'Tu cuenta fue suspendida', estado === 'activa' ? 'Ya puedes tomar pedidos listos para recoger.' : nota, null, 'cuenta_' + estado)
+    this.save()
+    await this.delay(null)
+  }
+  async adminReporteResuelto(id: number) {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    const r = (this.db.reportesReparto ?? []).find((x) => x.id === id)
+    if (r) { r.resuelto = true; this.save() }
+    await this.delay(null)
+  }
+  async preguntarOllita(pregunta: string) {
+    return this.delay({ ...responderLocal(pregunta), fuente: 'local' as const }, 500)
+  }
+  async submitVoucher(orderId: string, ref: string, codigo = '') {
     const me = this.me()
     const o = this.db.orders.find((x) => x.id === orderId && x.comensal_id === me.id)
     if (!o) throw new Error('PEDIDO_NO_EXISTE')
@@ -686,14 +999,133 @@ export class LocalApi implements Api {
     if (o.status !== 'reservado' || !['yape_manual', 'plin_manual'].includes(o.payment_method)) throw new Error('ESTADO_INVALIDO')
     if (!this.abierto()) throw new Error('PEDIDOS_CERRADOS')
     if (!ref) throw new Error('FALTA_CONSTANCIA')
-    o.voucher_url = ref; o.status = 'enviado'; o.reserved_until = null
+    const cod = codigo.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+    if (cod.length < 3 || cod.length > 20) throw new Error('FALTA_CODIGO_PAGO')
+    o.voucher_url = ref; o.codigo_pago = cod; o.status = 'enviado'; o.reserved_until = null
     o.history.push({ status: 'enviado', at: new Date().toISOString() })
-    this.notify(o.mamita_id, '¡Nuevo pedido!', `${o.comensal_name} pagó con ${o.payment_method === 'plin_manual' ? 'Plin' : 'Yape'} S/ ${o.total.toFixed(2)} (${o.code}). Revisa la constancia.`, o.id)
+    this.notify(o.mamita_id, '¡Nuevo pedido!', `${o.comensal_name} pagó a MAMAYS (Yape/Plin) S/ ${o.total.toFixed(2)} (${o.code}). Código de operación: ${cod}. Revisa la constancia.`, o.id)
     this.save()
   }
   async listMyOrders() {
     const me = this.me(); this.expire(); this.save()
-    return this.delay(this.db.orders.filter((o) => (me.role === 'mamita' ? o.mamita_id : o.comensal_id) === me.id).sort((a, b) => b.created_at.localeCompare(a.created_at)))
+    return this.delay(this.db.orders.filter((o) => (me.role === 'mamita' ? o.mamita_id : o.comensal_id) === me.id && !(me.role === 'comensal' && o.oculto_comensal)).sort((a, b) => b.created_at.localeCompare(a.created_at)))
+  }
+  // ---------- v5.0 · Delivery por distancia (en el demo: línea recta × 1,35, igual que el servidor sin ruta) ----------
+  private tarifas(): TramoTarifa[] { return this.db.config.tarifa_delivery ?? TARIFA_DEMO }
+  private costoKm(km: number) { return [...this.tarifas()].sort((a, b) => a.hasta_km - b.hasta_km).find((t) => km <= t.hasta_km)?.costo ?? null }
+  async cotizarDelivery(input: { mamita_ids: string[]; lat?: number | null; lng?: number | null; direccion?: string; zona?: string }) {
+    const me = this.me()
+    let lat = input.lat ?? null, lng = input.lng ?? null, fuente = 'gps'
+    if (lat == null || lng == null) {
+      if (!input.direccion || input.direccion.trim().length < 5) return this.delay(null, 50)
+      // «geocodificación» del demo: centro de la zona + un corrimiento fijo según el texto de la dirección
+      const [zl, zg] = ZONA_COORDS[input.zona || me.zone] ?? ZONA_COORDS['Puno Centro']
+      const h = [...input.direccion].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 1000, 7)
+      lat = zl + ((h % 40) - 20) / 2000; lng = zg + (((h / 40) | 0) % 40 - 20) / 2000; fuente = 'osm'
+    }
+    this.db.cotizaciones = (this.db.cotizaciones ?? []).filter((c) => Date.now() - c.at < 30 * 60_000)
+    const cotizaciones = input.mamita_ids.map((id) => {
+      const m = this.db.users.find((u) => u.profile.id === id)?.profile
+      if (!m || m.lat == null || m.lng == null) return { mamita_id: id, cotizacion_id: null, km: null, costo: null, fuera_de_zona: false, fuente: null }
+      const km = Math.round(haversineKm({ lat: m.lat, lng: m.lng }, { lat: lat!, lng: lng! }) * 1.35 * 10) / 10
+      const costo = this.costoKm(km)
+      const q = { id: uid(), mamita_id: id, comensal_id: me.id, lat: lat!, lng: lng!, at: Date.now(), cotizacion_id: '', km, costo, fuera_de_zona: costo == null, fuente: 'osrm' as const }
+      q.cotizacion_id = q.id
+      this.db.cotizaciones!.push(q)
+      return { mamita_id: id, cotizacion_id: q.id, km, costo, fuera_de_zona: costo == null, fuente: q.fuente }
+    })
+    this.save()
+    return this.delay({ lat: lat!, lng: lng!, fuente_ubicacion: fuente, cotizaciones }, 250)
+  }
+  async tarifaDelivery() { return this.delay(this.tarifas(), 30) }
+  async adminSetTarifaDelivery(tabla: TramoTarifa[]) {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    if (!tabla.length || tabla.length > 10 || tabla.some((t, i) => !(t.hasta_km > (i ? tabla[i - 1].hasta_km : 0) && t.hasta_km <= 50 && t.costo >= 0 && t.costo <= 50))) throw new Error('TARIFA_INVALIDA')
+    this.logAdmin('config', 'Configuración de MAMAYS', { tarifa_delivery: { antes: this.db.config.tarifa_delivery ?? TARIFA_DEMO, ahora: tabla } })
+    this.db.config.tarifa_delivery = tabla; this.save()
+    return this.delay(undefined, 80)
+  }
+  // ---------- v5.0 · Pedidos para eventos (mismas reglas que el servidor) ----------
+  async crearEvento(e: NuevoEvento) {
+    const me = this.me()
+    if (me.role !== 'comensal') throw new Error('SOLO_COMENSALES')
+    const m = this.db.users.find((u) => u.profile.id === e.mamita_id && u.profile.role === 'mamita')?.profile
+    if (!m) throw new Error('MAMITA_NO_EXISTE')
+    if (m.estado_cuenta !== 'activa') throw new Error('MAMITA_NO_DISPONIBLE')
+    if (me.estado_cuenta === 'suspendida') throw new Error('CUENTA_SUSPENDIDA')
+    const hoy = limaDate(new Date())
+    const dias = (Date.parse(e.fecha) - Date.parse(hoy)) / 86_400_000
+    if (!(dias >= 1 && dias <= 90)) throw new Error('FECHA_EVENTO_INVALIDA')
+    if (!e.menu.length) throw new Error('EVENTO_SIN_MENU')
+    if (!(e.personas >= 5 && e.personas <= 200)) throw new Error('PERSONAS_INVALIDAS')
+    if (!/^9\d{8}$/.test(e.telefono.replace(/\D/g, ''))) throw new Error('Celular de 9 dígitos que empiece en 9.')
+    if (e.direccion.trim().length < 5) throw new Error('FALTA_DIRECCION')
+    let sub = 0, n = 0
+    const menu = e.menu.map((it) => {
+      const d = this.db.dishes.find((x) => x.id === it.dish_id)
+      if (!d || d.mamita_id !== m.id) throw new Error('PLATOS_DE_OTRA_MAMITA')
+      if (!(it.qty >= 1 && it.qty <= 300)) throw new Error('CANTIDAD_INVALIDA')
+      sub += d.price * it.qty; n += it.qty
+      return { dish_id: d.id, name: d.name, unit_price: d.price, qty: it.qty, photo: d.photos[0] ?? '' }
+    })
+    if (n < e.personas) throw new Error('PLATOS_INSUFICIENTES')
+    let deliv = 0, km: number | null = null
+    if (e.lat != null && e.lng != null && m.lat != null && m.lng != null) {
+      const q = (this.db.cotizaciones ?? []).find((c) => c.id === e.cotizacion && c.comensal_id === me.id && c.mamita_id === m.id)
+      km = q ? q.km : Math.round(haversineKm({ lat: m.lat, lng: m.lng }, { lat: e.lat, lng: e.lng }) * 1.35 * 10) / 10
+      const c = q ? q.costo : this.costoKm(km!)
+      if (c == null) throw new Error('FUERA_DE_ZONA')
+      deliv = c
+    }
+    const ev: Evento = {
+      id: uid(), code: 'EVT-' + Math.random().toString(36).slice(2, 8).toUpperCase(), comensal_id: me.id, comensal_name: me.full_name, mamita_id: m.id, mamita_name: m.full_name,
+      tipo: e.tipo, tipo_otro: e.tipo_otro ?? '', personas: e.personas, servicio: e.servicio, menu, fecha: e.fecha, hora: e.hora, zona: e.zona, direccion: e.direccion.trim(),
+      telefono: e.telefono.replace(/\D/g, ''), notas: e.notas, lat: e.lat ?? null, lng: e.lng ?? null, km, subtotal: sub, delivery_cost: deliv,
+      comision: comisionDe(sub, this.db.config.comision_pct), total: sub + deliv, status: 'solicitado', motivo: '', payment_method: '', voucher_url: '', paid_at: null, created_at: new Date().toISOString(),
+    }
+    this.db.eventos = [ev, ...(this.db.eventos ?? [])]
+    this.notify(m.id, '🎉 ¡Te piden para un evento!', `${me.full_name} quiere ${n} platitos para el ${e.fecha.slice(8, 10)}/${e.fecha.slice(5, 7)}. Revísalo y acepta si puedes.`, null, 'evento')
+    this.save(); this.avisarCambio()
+    return this.delay(ev.id, 250)
+  }
+  async misEventos() {
+    const me = this.me()
+    return this.delay((this.db.eventos ?? []).filter((e) => e.comensal_id === me.id || e.mamita_id === me.id || me.role === 'admin'), 60)
+  }
+  async eventoEstado(id: string, status: EstadoEvento, extra: { motivo?: string; payment_method?: 'yape_manual' | 'plin_manual'; voucher?: string; codigo?: string } = {}) {
+    const me = this.me()
+    const e = (this.db.eventos ?? []).find((x) => x.id === id)
+    if (!e) throw new Error('EVENTO_NO_EXISTE')
+    let ok = false
+    if (e.mamita_id === me.id) ok = (e.status === 'solicitado' && ['aceptado', 'rechazado'].includes(status)) || (['aceptado', 'pago_enviado'].includes(e.status) && status === 'pagado') || (e.status === 'pagado' && status === 'realizado')
+    else if (e.comensal_id === me.id) ok = (['solicitado', 'aceptado'].includes(e.status) && status === 'cancelado') || (e.status === 'aceptado' && status === 'pago_enviado')
+    if (!ok) throw new Error('TRANSICION_NO_PERMITIDA')
+    if (status === 'pago_enviado') {
+      if (!extra.payment_method || !extra.voucher || extra.voucher.length < 5) throw new Error('FALTA_CONSTANCIA')
+      if (extra.payment_method !== 'plin_manual') throw new Error('PAGO_SOLO_PLIN_MAMAYS')
+      const cod = (extra.codigo ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+      if (cod.length < 3 || cod.length > 20) throw new Error('FALTA_CODIGO_PAGO')
+      e.payment_method = extra.payment_method; e.voucher_url = extra.voucher; e.codigo_pago = cod
+    }
+    if (status === 'rechazado' || status === 'cancelado') e.motivo = (extra.motivo ?? '').slice(0, 200)
+    if (status === 'pagado') e.paid_at = new Date().toISOString()
+    e.status = status
+    const msg: Partial<Record<EstadoEvento, string>> = {
+      aceptado: `¡${e.mamita_name} aceptó tu evento! Ya puedes pagar el total: S/ ${e.total.toFixed(2)}.`, rechazado: `${e.mamita_name} no podrá atender tu evento esta vez. ${e.motivo}`,
+      pagado: 'La mamita confirmó tu pago. ¡Tu evento está asegurado! 🎉', realizado: '¡Gracias por celebrar con MAMAYS! ❤️',
+    }
+    if (status === 'cancelado' || status === 'pago_enviado') this.notify(e.mamita_id, status === 'cancelado' ? 'Evento cancelado' : '💸 Te enviaron el pago de un evento', `${e.comensal_name} ${status === 'cancelado' ? 'canceló el evento' : 'envió la constancia del evento'} ${e.code}.`, null, 'evento')
+    else if (msg[status]) this.notify(e.comensal_id, `🎉 Tu evento ${e.code}`, msg[status]!, null, 'evento')
+    this.save(); this.avisarCambio()
+    return this.delay(undefined, 120)
+  }
+  async ocultarPedido(id: string) {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === id && x.comensal_id === me.id)
+    if (!o) throw new Error('PEDIDO_NO_EXISTE')
+    if (!['entregado', 'cancelado', 'rechazado', 'expirado'].includes(o.status)) throw new Error('PEDIDO_EN_CURSO')
+    o.oculto_comensal = true; this.save()
+    return this.delay(undefined, 80)
   }
   async getOrder(id: string) {
     const me = this.me(); this.expire()
@@ -712,11 +1144,26 @@ export class LocalApi implements Api {
         || (o.status === 'listo' && status === (o.mode === 'delivery' ? 'en_camino' : 'entregado'))
         || (o.status === 'en_camino' && status === 'entregado')
     } else if (o.comensal_id === me.id) {
-      ok = ['reservado', 'enviado'].includes(o.status) && status === 'cancelado'
+      ok = ['reservado', 'enviado', 'aceptado'].includes(o.status) && status === 'cancelado'
     }
     if (!ok) throw new Error('TRANSICION_NO_PERMITIDA')
+    // v7.0: si un repartidor aliado tomó el pedido, solo él marca «En camino» y «Entregado»
+    if (o.repartidor_id && ['en_camino', 'entregado'].includes(status) && me.id !== o.repartidor_id) throw new Error('LO_LLEVA_EL_REPARTIDOR')
     const prev = o.status
     o.status = status
+    // v7.0: un solo estado para los 3 roles; se guardan hora_listo y hora_entrega
+    if (status === 'listo') o.hora_listo = o.hora_listo ?? new Date().toISOString()
+    if (status === 'entregado') o.hora_entrega = o.hora_entrega ?? new Date().toISOString()
+    // al confirmarse (aceptado) un delivery de aliado: «Pedido con delivery en camino a prepararse»
+    if (status === 'aceptado' && o.mode === 'delivery' && o.delivery_aliado) {
+      for (const r of this.db.users.filter((u) => u.profile.role === 'repartidor' && u.profile.estado_cuenta === 'activa' && u.profile.aliado === o.delivery_aliado))
+        this.notify(r.profile.id, '🍳 Pedido con delivery en camino a prepararse', `${o.code} · ${this.seudonimo(o.mamita_name)} · aún no se puede recoger`, o.id, 'pedido_preparandose')
+    }
+    // pedido de aliado «Listo para recoger» → aviso a los repartidores activos de ese aliado
+    if (status === 'listo' && o.mode === 'delivery' && o.delivery_aliado && !o.repartidor_id) {
+      for (const r of this.db.users.filter((u) => u.profile.role === 'repartidor' && u.profile.estado_cuenta === 'activa' && u.profile.aliado === o.delivery_aliado))
+        this.notify(r.profile.id, '📦 Pedido listo para recoger', `${o.code} · ${this.seudonimo(o.mamita_name)} · tarifa S/ ${(o.tarifa_delivery ?? o.delivery_cost).toFixed(2)}`, o.id, 'pedido_listo')
+    }
     if (status === 'aceptado' && (o.mode === 'recojo' || o.mode === 'en_casa')) {
       const mp = this.db.users.find((u) => u.profile.id === o.mamita_id)?.profile
       o.pickup_address = mp?.address ?? ''
@@ -727,8 +1174,13 @@ export class LocalApi implements Api {
     const msg: Partial<Record<OrderStatus, string>> = {
       aceptado: '¡La mamita aceptó tu pedido! Ya verificó tu pago.',
       preparando: 'Tu almuerzo se está preparando con mucho cariño.',
-      listo: o.mode === 'en_casa' ? '¡Tu mesa está lista! La mamita te espera.' : o.mode === 'delivery' ? 'Tu pedido está listo y en un ratito sale hacia tu dirección 🛵' : 'Tu pedido está listo para recojo.',
-      en_camino: `Tu almuerzo de ${o.mamita_name} ya salió. Llegará entre 12:30 y 1:30 p. m.`,
+      listo: o.mode === 'en_casa' ? `¡Listo, te esperamos! ${o.mamita_name} ya tiene tu mesa servida. Toca «Cómo llegar» para ir a su casa.` : o.mode === 'delivery' ? (o.delivery_aliado ? 'Tu pedido está listo, esperando repartidor 🛵. Te avisamos cuando lo recoja.' : 'Tu pedido está listo y en un ratito sale hacia tu dirección 🛵') : 'Tu pedido está listo para recojo.',
+      en_camino: (() => {
+        const ds = o.items.map((i) => this.db.dishes.find((x) => x.id === i.dish_id)).filter(Boolean) as Dish[]
+        const desde = ds.map((x) => x.available_from).filter(Boolean).sort()[0]
+        const hasta = ds.map((x) => x.available_to).filter(Boolean).sort().at(-1)
+        return `Tu pedido de ${o.mamita_name} ya salió. Llega dentro de su horario de entrega${desde && hasta ? ` (${horarioTexto(desde, hasta)})` : ''}.`
+      })(),
       entregado: '¡Buen provecho! Cuéntanos qué tal estuvo.',
       rechazado: `La mamita no pudo aceptar tu pedido. ${reason}`.trim(),
     }
@@ -738,13 +1190,13 @@ export class LocalApi implements Api {
       o.aviso_salida_at = o.aviso_salida_at ?? new Date().toISOString()
     }
     if (status === 'cancelado' || status === 'rechazado') this.devolverCupon(o)
-    if (status === 'entregado') { o.comision = Math.min(o.subtotal, Math.round(this.db.config.comision_plato * o.items.reduce((a, i) => a + i.qty, 0) * 100) / 100); this.abonarMonedasPedido(o) }
+    if (status === 'entregado') { o.comision = comisionDe(o.subtotal, this.db.config.comision_pct); this.abonarMonedasPedido(o) }
     if (status === 'cancelado') {
-      if (prev === 'enviado') this.notify(o.mamita_id, 'Pedido cancelado', `${o.comensal_name} canceló el pedido ${o.code}.`, o.id)
+      if (prev === 'enviado' || prev === 'aceptado') this.notify(o.mamita_id, 'Pedido cancelado', `${o.comensal_name} canceló el pedido ${o.code}.${prev === 'aceptado' ? ' Aún no lo empezabas a cocinar. Si ya te pagó, devuélvele el pago, por favor.' : ''}`, o.id)
     } else if (msg[status]) {
       const titulo: Partial<Record<OrderStatus, string>> = {
         aceptado: '✅ ¡Pedido aceptado!', preparando: '🍲 ¡Tu almuerzo se está cocinando!',
-        listo: o.mode === 'en_casa' ? '🍽️ ¡Tu mesa está lista!' : '🔔 ¡Tu pedido está listo!',
+        listo: o.mode === 'en_casa' ? '🍽️ ¡Listo, te esperamos!' : '🔔 ¡Tu pedido está listo!',
         en_camino: '🛵 ¡Tu pedido ya salió!', entregado: '🎉 ¡Pedido entregado!', rechazado: '😔 Pedido no aceptado',
       }
       this.notify(o.comensal_id, `${titulo[status] ?? ''} · ${o.code}`, msg[status]!, o.id, `estado_${status}`)
@@ -773,12 +1225,15 @@ export class LocalApi implements Api {
     this.save()
   }
   async listReviews(f: { dishId?: string; mamitaId?: string }) {
-    const r = this.db.reviews.filter((x) => (f.dishId ? x.dish_id === f.dishId : true) && (f.mamitaId ? x.mamita_id === f.mamitaId : true))
+    let yo: Profile | null = null; try { yo = this.me() } catch { /* visitante */ }
+    const r = this.db.reviews.filter((x) => (f.dishId ? x.dish_id === f.dishId : true) && (f.mamitaId ? x.mamita_id === f.mamitaId : true)
+      && (!x.oculta || x.author_id === yo?.id || yo?.role === 'admin'))
     return this.delay([...r].sort((a, b) => b.created_at.localeCompare(a.created_at)), 60)
   }
   async addComment(dishId: string, body: string) {
     const me = this.me()
     if (me.role !== 'comensal') throw new Error('SOLO_COMENSALES')
+    if (me.estado_cuenta === 'suspendida') throw new Error('CUENTA_SUSPENDIDA')
     const d = this.db.dishes.find((x) => x.id === dishId)
     if (!d) throw new Error('PLATO_NO_EXISTE')
     if (body.trim().length < 2) throw new Error('COMENTARIO_VACIO')
@@ -903,6 +1358,59 @@ export class LocalApi implements Api {
     for (const x of this.db.orders) if (x.status === 'reservado' && x.comensal_id === me.id && (x.id === o.id || (o.group_id && x.group_id === o.group_id))) x.payment_method = 'yape_manual'
     this.save()
   }
+  // ---------- v4.0 · Chat comensal ↔ mamita y cumpleaños ----------
+  async misConversaciones() {
+    const me = this.me()
+    const mias = this.db.mensajes.filter((m) => m.comensal_id === me.id || m.mamita_id === me.id)
+    const por = new Map<string, Mensaje[]>()
+    for (const m of mias) { const o = m.comensal_id === me.id ? m.mamita_id : m.comensal_id; por.set(o, [...(por.get(o) ?? []), m]) }
+    const out: Conversacion[] = [...por.entries()].map(([otro, ms]) => {
+      const u = this.db.users.find((x) => x.profile.id === otro)?.profile
+      const ult = ms.reduce((a, b) => (a.created_at > b.created_at ? a : b))
+      return { otro_id: otro, otro_nombre: u?.full_name ?? 'MAMAYS', otro_avatar: u?.avatar_url ?? '', ultimo: ult.body, ultimo_at: ult.created_at, sin_leer: ms.filter((m) => !m.leido && m.autor_id !== me.id).length }
+    })
+    return this.delay(out.sort((a, b) => b.ultimo_at.localeCompare(a.ultimo_at)), 60)
+  }
+  async listMensajes(comensalId: string, mamitaId: string) {
+    const me = this.me()
+    if (me.id !== comensalId && me.id !== mamitaId) return this.delay([] as Mensaje[])
+    return this.delay(this.db.mensajes.filter((m) => m.comensal_id === comensalId && m.mamita_id === mamitaId).sort((a, b) => a.created_at.localeCompare(b.created_at)), 40)
+  }
+  async enviarMensaje(m: { comensal_id: string; mamita_id: string; body: string; dish_id?: string | null }) {
+    const me = this.me()
+    const body = m.body.trim()
+    if (!body || body.length > 500) throw new Error('Escribe un mensaje (hasta 500 letras).')
+    if (me.id !== m.comensal_id && me.id !== m.mamita_id) throw new Error('CHAT_INVALIDO')
+    const rol = (id: string) => this.db.users.find((u) => u.profile.id === id)?.profile.role
+    if (rol(m.comensal_id) !== 'comensal' || rol(m.mamita_id) !== 'mamita') throw new Error('CHAT_INVALIDO')
+    const para = me.id === m.comensal_id ? m.mamita_id : m.comensal_id
+    if (!this.db.mensajes.some((x) => x.autor_id === me.id && x.comensal_id === m.comensal_id && x.mamita_id === m.mamita_id && !x.leido)) {
+      this.notify(para, `Nuevo mensaje de ${me.full_name}`, body.slice(0, 120), null, 'mensaje')
+    }
+    this.db.mensajes.push({ id: uid(), comensal_id: m.comensal_id, mamita_id: m.mamita_id, autor_id: me.id, dish_id: m.dish_id ?? null, body, leido: false, created_at: new Date().toISOString() })
+    this.save(); this.avisarCambio()
+    return this.delay(undefined, 60)
+  }
+  async marcarLeidos(otroId: string) {
+    const me = this.me()
+    let n = 0
+    for (const m of this.db.mensajes) if (!m.leido && m.autor_id === otroId && (m.comensal_id === me.id || m.mamita_id === me.id)) { m.leido = true; n++ }
+    if (n) this.save()
+    return this.delay(undefined, 20)
+  }
+  suscribirMensajes(cb: () => void) { return this.suscribirCambios(cb) }
+  async regaloCumpleanos() {
+    const me = this.me()
+    const hoy = limaDate(new Date())
+    if (!me.birth_date || me.birth_date.slice(5, 10) !== hoy.slice(5, 10)) return this.delay(false, 20)
+    const anio = hoy.slice(0, 4)
+    if (!this.db.points.some((l) => l.user_id === me.id && l.reason === 'cumpleanos' && l.detail === anio)) {
+      this.db.points.unshift({ id: uid(), user_id: me.id, delta: 20, reason: 'cumpleanos', detail: anio, order_id: null, created_at: new Date().toISOString() })
+      this.notify(me.id, `¡Feliz cumpleaños, ${me.full_name.split(' ')[0]}! 🎂`, 'MAMAYS te regala 20 monedas para celebrar contigo ❤️', null, 'cumpleanos')
+      this.save()
+    }
+    return this.delay(true, 20)
+  }
   async avisarLlegada(orderId: string) {
     const me = this.me()
     const o = this.db.orders.find((x) => x.id === orderId)
@@ -948,6 +1456,7 @@ export class LocalApi implements Api {
     if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
     if (!['automatico', 'abierto', 'cerrado'].includes(modo)) throw new Error('MODO_INVALIDO')
     if (hora != null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) throw new Error('HORA_INVALIDA')
+    this.logAdmin('config', 'Configuración de MAMAYS', { cierre_modo: { antes: this.db.config.cierre_modo, ahora: modo }, ...(hora ? { hora_cierre: { antes: this.db.config.hora_cierre, ahora: hora } } : {}) })
     this.db.config.cierre_modo = modo
     if (hora) this.db.config.hora_cierre = hora
     this.save()
@@ -966,7 +1475,7 @@ export class LocalApi implements Api {
       return {
         id: o.id, code: o.code, created_at: o.created_at, status: o.status, mode: o.mode, payment_method: o.payment_method, subtotal: o.subtotal,
         delivery_cost: o.delivery_cost, discount: o.discount ?? 0, total: o.total, guests: o.guests, rating: o.rating, group_id: o.group_id,
-        comision: o.status === 'entregado' ? o.comision ?? Math.min(o.subtotal, this.db.config.comision_plato * o.items.reduce((a, i) => a + i.qty, 0)) : 0,
+        comision: o.status === 'entregado' ? o.comision ?? comisionDe(o.subtotal, this.db.config.comision_pct) : 0, delivery_pago_directo: !!o.delivery_pago_directo,
         comensal_id: o.comensal_id, comensal_name: o.comensal_name, mamita_id: o.mamita_id, mamita_name: o.mamita_name,
         comensal_zone: c?.zone ?? null, comensal_allergies: c?.allergies ?? [], comensal_desde: null,
         items: o.items.map((i) => ({ dish_id: i.dish_id, dish_name: i.dish_name, qty: i.qty, unit_price: i.unit_price, extras_total: i.extras_total ?? 0, category: cat.get(i.dish_id) ?? 'Otros' })),
@@ -982,6 +1491,7 @@ export class LocalApi implements Api {
     if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
     if (!(pct >= 2)) throw new Error('COMISION_MINIMA')
     if (pct > 30) throw new Error('COMISION_MAXIMA')
+    this.logAdmin('config', 'Configuración de MAMAYS', { comision_pct: { antes: this.db.config.comision_pct, ahora: Math.round(pct * 100) / 100 } })
     this.db.config.comision_pct = Math.round(pct * 100) / 100; this.save()
     return this.delay(this.db.config.comision_pct)
   }
@@ -990,8 +1500,205 @@ export class LocalApi implements Api {
   async adminSetComisionPlato(monto: number) {
     if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
     if (!(monto >= 0 && monto <= 20)) throw new Error('COMISION_INVALIDA')
+    this.logAdmin('config', 'Configuración de MAMAYS', { comision_plato: { antes: this.db.config.comision_plato, ahora: Math.round(monto * 100) / 100 } })
     this.db.config.comision_plato = Math.round(monto * 100) / 100; this.save()
     return this.delay(this.db.config.comision_plato)
+  }
+
+  // ---------- v6.0 · Alta de mamitas y Supervisor (mismas reglas que el servidor) ----------
+  private soloAdmin() { const me = this.me(); if (me.role !== 'admin') throw new Error('SOLO_ADMIN'); return me }
+  private logAdmin(accion: string, objetivo: string, detalle: Record<string, unknown> = {}) {
+    const me = this.me()
+    const log = this.db.adminLog ?? (this.db.adminLog = [])
+    log.unshift({ id: (log[0]?.id ?? 0) + 1, admin_id: me.id, admin_nombre: me.full_name, accion, objetivo, detalle, created_at: new Date().toISOString() })
+  }
+  async enviarRegistroMamita(): Promise<EstadoCuenta> {
+    const v = this.me()
+    if (v.role !== 'mamita') throw new Error('SOLO_MAMITAS')
+    if (!['en_registro', 'observada'].includes(v.estado_cuenta ?? 'activa')) throw new Error('REGISTRO_YA_ENVIADO')
+    const hoy = limaDate(new Date())
+    const anios = v.birth_date ? (Date.parse(hoy) - Date.parse(v.birth_date)) / (365.2425 * 86_400_000) : NaN
+    const falta = v.full_name.trim().length < 5 ? 'nombre' : !v.birth_date || anios > 100 ? 'fecha_nacimiento' : null
+    if (falta) throw new Error(`REGISTRO_INCOMPLETO:${falta}`)
+    if (anios < 18) throw new Error('MAMITA_MENOR_DE_EDAD')
+    const f2 = !v.zone ? 'zona' : (v.bio ?? '').trim().length < 20 ? 'presentacion'
+      : (v.home_description ?? '').trim().length < 10 ? 'cocina' : null
+    if (f2) throw new Error(`REGISTRO_INCOMPLETO:${f2}`)
+    // v7.0: sin espera — la cuenta queda ACTIVA al crearla (el equipo la ve y puede suspenderla)
+    const ahora = new Date().toISOString()
+    v.estado_cuenta = 'activa'; v.registro_enviado_at = ahora; v.aprobada_at = ahora; v.revision_nota = ''
+    for (const a of this.db.users.filter((u) => u.profile.role === 'admin')) this.notify(a.profile.id, '👩‍🍳 Nueva mamita en MAMAYS', `${v.full_name} creó su cuenta. Puedes ver su perfil en «Mamitas».`, null, 'admin_revision')
+    this.save()
+    return this.delay('activa' as EstadoCuenta)
+  }
+  async bannersActivos(publico: 'comensal' | 'mamita' = 'comensal') {
+    return this.delay((this.db.banners ?? []).filter((b) => b.activo && b.publico === publico).sort((a, b) => a.orden - b.orden), 0)
+  }
+  async reportarResena(id: string, motivo: string) {
+    this.me()
+    if (motivo.trim().length < 3) throw new Error('FALTA_MOTIVO')
+    const r = this.db.reviews.find((x) => x.id === id && !x.oculta)
+    if (!r) throw new Error('RESENA_NO_EXISTE')
+    r.reportada = true; (r as Review & { motivo_reporte?: string }).motivo_reporte = motivo.trim().slice(0, 200); this.save()
+  }
+  async adminSupervisor(): Promise<SupervisorDatos> {
+    this.soloAdmin(); this.expire()
+    const ent = (o: Order) => o.status === 'entregado'
+    const prom = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null)
+    const perfiles = new Map(this.db.users.map((u) => [u.profile.id, u.profile]))
+    const nombres = new Map(this.db.dishes.map((d) => [d.id, d.name]))
+    const mamitas = this.db.users.filter((u) => u.profile.role === 'mamita').map(({ profile: p }) => {
+      const rs = this.db.reviews.filter((r) => r.kind === 'mamita' && r.mamita_id === p.id).map((r) => r.rating!)
+      const os = this.db.orders.filter((o) => o.mamita_id === p.id)
+      return {
+        id: p.id, full_name: p.full_name, email: p.email, phone: p.phone, zone: p.zone, avatar_url: p.avatar_url, birth_date: p.birth_date ?? null, bio: p.bio,
+        home_description: p.home_description, home_photos: p.home_photos ?? [], public_zone_label: p.public_zone_label, address: p.address, house_rules: p.house_rules ?? [], yape_name: p.yape_name, yape_phone: p.yape_phone, plin_name: p.plin_name ?? null, plin_phone: p.plin_phone ?? null,
+        estado_cuenta: p.estado_cuenta ?? 'activa', revision_nota: p.revision_nota ?? '', registro_enviado_at: p.registro_enviado_at ?? null, aprobada_at: p.aprobada_at ?? null,
+        created_at: (p as Profile & { created_at?: string }).created_at ?? '2026-01-01T12:00:00Z', lat: p.lat, lng: p.lng, rating: prom(rs), rating_count: rs.length,
+        platos: this.db.dishes.filter((d) => d.mamita_id === p.id && !d.oculto_admin).length,
+        pedidos: os.filter((o) => !['reservado', 'expirado'].includes(o.status)).length, ventas: os.filter(ent).reduce((a, o) => a + o.subtotal, 0),
+      }
+    })
+    const comensales = this.db.users.filter((u) => u.profile.role === 'comensal').map(({ profile: p }) => {
+      const os = this.db.orders.filter((o) => o.comensal_id === p.id)
+      return {
+        id: p.id, full_name: p.full_name, email: p.email, phone: p.phone, zone: p.zone, address: p.address, rango_edad: p.rango_edad ?? null, allergies: p.allergies ?? [],
+        estado_cuenta: p.estado_cuenta ?? 'activa', revision_nota: p.revision_nota ?? '', created_at: (p as Profile & { created_at?: string }).created_at ?? '2026-01-01T12:00:00Z',
+        pedidos: os.filter(ent).length, cancelados: os.filter((o) => ['cancelado', 'rechazado'].includes(o.status)).length, gastado: os.filter(ent).reduce((a, o) => a + o.total, 0),
+        favoritos: (this.db.favorites[p.id] ?? []).length, monedas: this.db.points.filter((x) => x.user_id === p.id).reduce((a, x) => a + x.delta, 0),
+      }
+    })
+    const platos = this.db.dishes.map((d) => ({
+      id: d.id, name: d.name, mamita_id: d.mamita_id, mamita_name: perfiles.get(d.mamita_id)?.full_name ?? '', price: d.price, photo: d.photos[0] ?? '', category: d.category,
+      paused: d.paused, oculto_admin: !!d.oculto_admin, oculto_nota: d.oculto_nota ?? '', destacado: !!d.destacado, created_at: d.created_at,
+      rating: prom(this.db.reviews.filter((r) => r.kind === 'dish' && r.dish_id === d.id).map((r) => r.rating!)),
+      vendidos: this.db.orders.filter(ent).flatMap((o) => o.items).filter((i) => i.dish_id === d.id).reduce((a, i) => a + i.qty, 0),
+    }))
+    const resenas = [...this.db.reviews].sort((a, b) => Number(!!b.reportada) - Number(!!a.reportada) || b.created_at.localeCompare(a.created_at)).slice(0, 300).map((r) => ({
+      id: r.id, kind: r.kind, rating: r.rating, body: r.body, reply: r.reply, author_name: r.author_name, mamita_name: perfiles.get(r.mamita_id)?.full_name ?? '',
+      dish_name: r.dish_id ? nombres.get(r.dish_id) ?? null : null, verified: r.verified, oculta: !!r.oculta, reportada: !!r.reportada,
+      motivo_reporte: (r as Review & { motivo_reporte?: string }).motivo_reporte ?? '', created_at: r.created_at,
+    }))
+    return this.delay({ mamitas, comensales, platos, resenas, banners: this.db.banners ?? [], premios: this.db.premios ?? [], monedas: this.db.monedas ?? { por_sol: 1, bono_primera: 20 }, log: (this.db.adminLog ?? []).slice(0, 200) })
+  }
+  async adminPedidosDetalle(desde: string, hasta: string): Promise<PedidoDetalle[]> {
+    this.soloAdmin()
+    return this.delay(this.db.orders.filter((o) => o.created_at >= desde && o.created_at < hasta).map((o) => {
+      const m = this.db.users.find((u) => u.profile.id === o.mamita_id)?.profile
+      return {
+        id: o.id, delivery_km: o.delivery_km ?? null, delivery_address: o.delivery_address, delivery_lat: o.delivery_lat ?? null, delivery_lng: o.delivery_lng ?? null,
+        receiver_name: o.receiver_name, receiver_phone: o.receiver_phone, paid_at: o.paid_at ?? null, payment_id: o.payment_id ?? '', voucher: !!o.voucher_url,
+        history: o.history, notes: o.notes, mamita_lat: m?.lat ?? null, mamita_lng: m?.lng ?? null, aviso_salida_at: o.aviso_salida_at ?? null, llegada_at: o.llegada_at ?? null,
+        codigo_pago: o.codigo_pago ?? '', delivery_aliado: o.delivery_aliado ?? '', delivery_zona: o.delivery_zona ?? '', delivery_zona_detectada: o.delivery_zona_detectada ?? '',
+      }
+    }))
+  }
+  async adminCuentaEstado(id: string, estado: 'activa' | 'observada' | 'suspendida', nota = '') {
+    this.soloAdmin()
+    const v = this.db.users.find((u) => u.profile.id === id)?.profile
+    if (!v || v.role === 'admin') throw new Error('CUENTA_NO_EXISTE')
+    if (!['activa', 'observada', 'suspendida'].includes(estado) || (v.role === 'comensal' && estado === 'observada')) throw new Error('ESTADO_INVALIDO')
+    const n = nota.trim().slice(0, 300)
+    if (estado !== 'activa' && n.length < 5) throw new Error('FALTA_MOTIVO')
+    const antes = v.estado_cuenta ?? 'activa'
+    if (estado === 'activa' && v.role === 'mamita' && antes === 'en_registro') throw new Error('REGISTRO_SIN_ENVIAR')
+    v.estado_cuenta = estado; v.revision_nota = estado === 'activa' ? '' : n
+    if (estado === 'activa' && v.role === 'mamita' && !v.aprobada_at) v.aprobada_at = new Date().toISOString()
+    const accion = estado === 'activa' ? (['en_revision', 'observada'].includes(antes) ? 'aprobar_mamita' : 'reactivar_cuenta') : estado === 'observada' ? 'pedir_correcciones' : 'suspender_cuenta'
+    this.logAdmin(accion, `${v.full_name} (${v.role})`, { antes, ahora: estado, nota: n })
+    if (estado === 'activa' && v.role === 'mamita' && ['en_revision', 'observada'].includes(antes)) this.notify(v.id, '🎉 ¡Ya eres parte de MAMAYS!', 'Tu cuenta está activa. Publica tu primer platito 🍲', null, 'cuenta_aprobada')
+    else if (estado === 'activa') this.notify(v.id, 'Tu cuenta está activa otra vez', '¡Qué bueno tenerte de vuelta!', null, 'cuenta_activa')
+    else if (estado === 'observada') this.notify(v.id, '✏️ Falta un detallito en tu registro', n, null, 'cuenta_observada')
+    else this.notify(v.id, 'Tu cuenta fue suspendida', `${n} Si crees que es un error, escríbenos.`, null, 'cuenta_suspendida')
+    this.save()
+  }
+  async adminPlato(id: string, accion: AccionPlato, nota = '') {
+    this.soloAdmin()
+    const d = this.db.dishes.find((x) => x.id === id)
+    if (!d) throw new Error('PLATO_NO_EXISTE')
+    const n = nota.trim().slice(0, 200)
+    const objetivo = `${d.name} · ${this.db.users.find((u) => u.profile.id === d.mamita_id)?.profile.full_name ?? ''}`
+    if (accion === 'ocultar') {
+      if (n.length < 5) throw new Error('FALTA_MOTIVO')
+      d.oculto_admin = true; d.oculto_nota = n; d.destacado = false
+      this.notify(d.mamita_id, `MAMAYS ocultó tu platito «${d.name}»`, n, null, 'plato_oculto')
+    } else if (accion === 'mostrar') {
+      d.oculto_admin = false; d.oculto_nota = ''
+      this.notify(d.mamita_id, `Tu platito «${d.name}» ya se ve otra vez`, '¡A cocinar! 🍲', null, 'plato_visible')
+    } else if (accion === 'destacar') {
+      if (d.oculto_admin) throw new Error('PLATO_OCULTO')
+      d.destacado = true
+      this.notify(d.mamita_id, `⭐ ¡Tu platito «${d.name}» está destacado!`, 'Ahora aparece en «Destacados» del inicio.', null, 'plato_destacado')
+    } else if (accion === 'quitar_destacado') d.destacado = false
+    else if (accion === 'eliminar') {
+      if (this.db.orders.some((o) => o.items.some((i) => i.dish_id === id))) throw new Error('PLATO_CON_PEDIDOS')
+      this.db.dishes = this.db.dishes.filter((x) => x.id !== id)
+    } else throw new Error('ACCION_INVALIDA')
+    this.logAdmin(`plato_${accion}`, objetivo, { nota: n })
+    this.save()
+  }
+  async adminResena(id: string, accion: AccionResena) {
+    this.soloAdmin()
+    const r = this.db.reviews.find((x) => x.id === id) as (Review & { motivo_reporte?: string }) | undefined
+    if (!r) throw new Error('RESENA_NO_EXISTE')
+    const motivo = r.motivo_reporte ?? ''
+    if (accion === 'ocultar') { r.oculta = true; r.reportada = false }
+    else if (accion === 'mostrar') r.oculta = false
+    else if (accion === 'descartar') { r.reportada = false; r.motivo_reporte = '' }
+    else throw new Error('ACCION_INVALIDA')
+    this.logAdmin(`resena_${accion}`, `${r.author_name}: «${r.body.slice(0, 60)}»`, { motivo })
+    this.save()
+  }
+  async adminGuardarBanner(b: Partial<Banner>) {
+    this.soloAdmin()
+    const titulo = (b.titulo ?? '').trim()
+    if (titulo.length < 3 || titulo.length > 70) throw new Error('banners_titulo_check')
+    if ((b.texto ?? '').length > 140) throw new Error('banners_texto_check')
+    const lista = this.db.banners ?? (this.db.banners = [])
+    const datos = { titulo, texto: (b.texto ?? '').trim(), imagen: b.imagen ?? '', boton: (b.boton ?? '').trim() || 'Ver platitos', destino: b.destino ?? 'platos',
+      publico: b.publico ?? 'comensal', activo: b.activo ?? true, orden: b.orden ?? 0 } as Omit<Banner, 'id'>
+    let id = b.id
+    if (id) { const x = lista.find((y) => y.id === id); if (!x) throw new Error('BANNER_NO_EXISTE'); Object.assign(x, datos) }
+    else { id = uid(); lista.push({ id, ...datos, created_at: new Date().toISOString() }) }
+    this.logAdmin('banner_guardar', titulo, { ...datos, imagen: undefined })
+    this.save(); return this.delay(id)
+  }
+  async adminBorrarBanner(id: string) {
+    this.soloAdmin()
+    const b = (this.db.banners ?? []).find((x) => x.id === id)
+    if (!b) throw new Error('BANNER_NO_EXISTE')
+    this.db.banners = (this.db.banners ?? []).filter((x) => x.id !== id)
+    this.logAdmin('banner_borrar', b.titulo); this.save()
+  }
+  async adminGuardarPremio(p: Partial<PremioAdmin>) {
+    this.soloAdmin()
+    const cost = Math.round(Number(p.cost))
+    if ((p.name ?? '').trim().length < 3 || !(cost >= 1 && cost <= 10000) || !['descuento', 'delivery_gratis', 'obsequio'].includes(p.kind ?? '') || !['comensal', 'mamita'].includes(p.role ?? '')) throw new Error('PREMIO_INVALIDO')
+    if (p.kind === 'descuento' && !(Number(p.value) >= 1 && Number(p.value) <= 50)) throw new Error('PREMIO_INVALIDO')
+    const lista = this.db.premios ?? (this.db.premios = [])
+    const id = (p.id ?? '').trim() || `p${Math.random().toString(16).slice(2, 10)}`
+    const datos: PremioAdmin = { id, role: p.role!, name: p.name!.trim(), description: (p.description ?? '').trim(), cost, kind: p.kind!, value: p.kind === 'descuento' ? Number(p.value) : 0, active: p.active ?? true, sort: p.sort ?? 9 }
+    const i = lista.findIndex((x) => x.id === id)
+    if (i >= 0) lista[i] = datos; else lista.push(datos)
+    this.logAdmin('premio_guardar', datos.name, { ...datos })
+    this.save(); return this.delay(id)
+  }
+  async adminSetMonedas(porSol: number, bono: number) {
+    this.soloAdmin()
+    if (!(porSol >= 0 && porSol <= 10) || !(bono >= 0 && bono <= 500)) throw new Error('REGLA_MONEDAS_INVALIDA')
+    const antes = { ...(this.db.monedas ?? { por_sol: 1, bono_primera: 20 }) }
+    this.db.monedas = { por_sol: porSol, bono_primera: Math.round(bono) }
+    this.logAdmin('config', 'Configuración de MAMAYS', { monedas_por_sol: { antes: antes.por_sol, ahora: porSol }, bono_primera_compra: { antes: antes.bono_primera, ahora: Math.round(bono) } })
+    this.save()
+  }
+  async adminEnviarAviso(publico: 'comensal' | 'mamita' | 'todos', titulo: string, cuerpo: string) {
+    this.soloAdmin()
+    if (!['comensal', 'mamita', 'todos'].includes(publico)) throw new Error('PUBLICO_INVALIDO')
+    if (titulo.trim().length < 3 || titulo.length > 80 || cuerpo.length > 300) throw new Error('AVISO_INVALIDO')
+    const destino = this.db.users.filter((u) => ['comensal', 'mamita'].includes(u.profile.role) && (publico === 'todos' || u.profile.role === publico) && u.profile.estado_cuenta !== 'suspendida')
+    for (const u of destino) this.notify(u.profile.id, `📢 ${titulo.trim()}`, cuerpo.trim(), null, 'aviso_mamays')
+    this.logAdmin('aviso_enviar', titulo.trim(), { publico, personas: destino.length, texto: cuerpo })
+    this.save(); return this.delay(destino.length)
   }
   async adminRestablecerClave(dato: string, nueva: string) {
     if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
@@ -1001,13 +1708,14 @@ export class LocalApi implements Api {
     const u = d.includes('@') ? this.db.users.find((x) => x.profile.email === d)
       : this.db.users.find((x) => x.profile.email === `mamays2005+cel${cel}@gmail.com`) ?? this.db.users.find((x) => x.profile.phone === cel)
     if (!u) throw new Error(d.includes('@') || /^9\d{8}$/.test(cel) ? 'CUENTA_NO_EXISTE' : 'DATO_INVALIDO')
-    u.password = nueva; this.save()
+    u.password = nueva; this.logAdmin('restablecer_clave', `${u.profile.full_name} (${u.profile.role})`); this.save()
     return this.delay({ nombre: u.profile.full_name, rol: u.profile.role, ingresa_con: u.profile.email.includes('+cel') ? 'celular' : u.profile.email })
   }
   async contacto() { return this.delay({ ...this.db.config.contacto }, 0) }
   async adminSetContacto(c: Contacto) {
     if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
     if (c.whatsapp.length > 20 || c.horario.length > 80 || c.nombre.length > 60) throw new Error('CONTACTO_INVALIDO')
+    this.logAdmin('config', 'Contacto para las mamás', { antes: this.db.config.contacto, ahora: c })
     this.db.config.contacto = { whatsapp: c.whatsapp.trim(), horario: c.horario.trim(), nombre: c.nombre.trim() }; this.save()
   }
 
@@ -1052,11 +1760,11 @@ export class LocalApi implements Api {
     }, 0)
   }
   async listPoints() { const me = this.me(); return this.delay(this.db.points.filter((p) => p.user_id === me.id).slice(0, 100), 0) }
-  async listRewards() { const me = this.me(); return this.delay(REWARDS.filter((r) => r.role === me.role), 0) }
+  async listRewards() { const me = this.me(); return this.delay((this.db.premios ?? []).filter((r) => r.role === me.role && r.active).sort((a, b) => a.sort - b.sort), 0) }
   async listRedemptions() { const me = this.me(); return this.delay(this.db.redemptions.filter((r) => r.user_id === me.id), 0) }
   async redeemReward(rewardId: string) {
     const me = this.me()
-    const r = REWARDS.find((x) => x.id === rewardId)
+    const r = (this.db.premios ?? []).find((x) => x.id === rewardId && x.active)
     if (!r || r.role !== me.role) throw new Error('PREMIO_NO_EXISTE')
     const saldo = this.db.points.filter((p) => p.user_id === me.id).reduce((a, p) => a + p.delta, 0)
     if (saldo < r.cost) throw new Error('SALDO_INSUFICIENTE')

@@ -28,6 +28,8 @@ export const ZONA_COORDS: Record<string, [number, number]> = {
 }
 export const PUNO_CENTER: [number, number] = [-15.8402, -70.0219]
 
+/** v5.0 · rangos de edad del comensal */
+
 export const ALERGENOS = [
   'Gluten',
   'Lactosa',
@@ -86,19 +88,19 @@ export function timelineSteps(mode: OrderMode): OrderStatus[] {
 
 /** Texto del estado según la modalidad (comer en el hogar usa sus propias palabras) */
 export function statusLabel(s: OrderStatus, mode: OrderMode) {
-  if (mode === 'en_casa' && s === 'listo') return 'Tu mesa está lista'
-  if (mode === 'en_casa' && s === 'entregado') return 'Atendido en el hogar'
-  if (mode === 'delivery' && s === 'listo') return 'Listo para salir'
+  if (mode === 'en_casa' && s === 'listo') return 'Listo, te esperamos'
+  if (mode === 'en_casa' && s === 'entregado') return 'Entregado (servido en casa)'
+  if (mode === 'delivery' && s === 'listo') return 'Listo para recoger'
   return STATUS_LABEL[s]
 }
 
 export const MODE_LABEL: Record<OrderMode, string> = {
   delivery: 'Delivery',
   recojo: 'Recojo',
-  en_casa: 'Comer en el hogar',
+  en_casa: 'Comer en casa de mamita',
 }
 
-/** Horarios rápidos para que la mamita publique (incluye ofrecer toda la tarde) */
+/** Horarios de entrega rápidos que la mamita elige para sus platitos (incluye toda la tarde) */
 export const HORARIOS: { id: string; label: string; from: string; to: string }[] = [
   { id: 'almuerzo', label: 'Almuerzo', from: '11:30', to: '15:00' },
   { id: 'tarde', label: 'Toda la tarde', from: '12:00', to: '18:30' },
@@ -143,9 +145,9 @@ export function nextStatus(status: OrderStatus, mode: OrderMode): OrderStatus | 
 }
 
 export function nextActionLabel(s: OrderStatus, mode: OrderMode) {
-  if (s === 'listo' && mode === 'en_casa') return 'Mesa lista para recibir'
-  if (s === 'listo' && mode === 'delivery') return 'Marcar listo para enviar'
-  if (s === 'entregado' && mode === 'en_casa') return 'Comensal atendido'
+  if (s === 'listo' && mode === 'en_casa') return 'Listo, te esperamos'
+  if (s === 'listo' && mode === 'delivery') return 'Listo para recoger'
+  if (s === 'entregado' && mode === 'en_casa') return 'Entregado (ya le serví)'
   return NEXT_ACTION_LABEL[s] ?? 'Actualizar'
 }
 
@@ -177,10 +179,34 @@ export const PAYMENT_LABEL: Record<string, string> = {
   yape: 'Yape en línea',
   tarjeta: 'Tarjeta de crédito/débito',
   yape_manual: 'Yape a la mamita (constancia)',
-  plin_manual: 'Plin a la mamita (constancia)',
+  plin_manual: 'Yape o Plin a MAMAYS (constancia)',
   efectivo: 'Efectivo al recibir',
 }
 
 /** Aviso automático cuando el pedido sale (estado en_camino) */
-export const VENTANA_ENTREGA = 'entre 12:30 y 1:30 p. m.'
-export const avisoSalida = (mamita: string) => `Tu almuerzo de ${mamita} ya salió. Llegará ${VENTANA_ENTREGA}`
+export const avisoSalida = (mamita: string) => `Tu pedido de ${mamita} ya salió. Llega dentro de su horario de entrega.`
+
+/** v6.1 · Video de bienvenida de la mamita (YouTube) */
+export const VIDEO_BIENVENIDA_YT = 'm7S5BgL7g-w'
+/**
+ * Segundo exacto en que empieza cada una de las 6 partes del video y la despedida «Bienvenida a casa» (7 números).
+ * Medidos en el video real de MAMAYS (1:45). Con `null` se reparten según la duración del video.
+ */
+export const VIDEO_BIENVENIDA_PASOS: number[] | null = [0, 20, 35.9, 47.6, 73.9, 88.9, 97.3]
+
+/** v7.0 · TODOS los pagos de los comensales llegan a este único número de MAMAYS (cuenta Plin; desde Yape también se puede enviar) */
+/** v7.0 · MAMAYS retiene el 15 % del precio de los platitos; la mamá recibe el 85 %. El delivery va aparte, al aliado. */
+export const COMISION_PCT = 15
+export const comisionDe = (subtotal: number, pct = COMISION_PCT) => Math.round(subtotal * pct) / 100
+/** Lo que le corresponde a la mamita de un pedido entregado (85 % de los platitos; antes de v7 también el delivery propio) */
+export const parteMamita = (o: { subtotal: number; comision?: number | null; delivery_cost: number; delivery_aliado?: string; delivery_pago_directo?: boolean }) =>
+  Math.round((o.subtotal - (o.comision ?? comisionDe(o.subtotal)) + (o.delivery_aliado || o.delivery_pago_directo ? 0 : o.delivery_cost)) * 100) / 100
+
+export const PAGO_MAMAYS = {
+  app: 'Plin' as const,
+  numero: '982377173',
+  numeroTexto: '+51 982 377 173',
+  titular: 'Zorayda Paola Flores',
+}
+/** Alerta diaria para que las mamitas (y el supervisor) revisen sus pedidos */
+export const HORA_ALERTA_PEDIDOS = { h: 11, m: 30, texto: '11:30 a. m.' }

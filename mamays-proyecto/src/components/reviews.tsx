@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BadgeCheck, MessageCircle, Send, Trash2 } from 'lucide-react'
+import { Flag, BadgeCheck, MessageCircle, Send, Trash2 } from 'lucide-react'
 import { api, mensajeError } from '../data'
 import { useAuth, useToast } from '../context/AppContext'
 import type { Review } from '../lib/types'
@@ -28,6 +28,13 @@ export function ReviewItem({ r, canReply, onChanged, label }: { r: Review; canRe
     try { await api.replyReview(r.id, reply); setReplying(false); toast('Respuesta publicada'); onChanged?.() }
     catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
   }
+  const [reportando, setReportando] = useState(false)
+  const [motivo, setMotivo] = useState('')
+  async function reportar() {
+    setBusy(true)
+    try { await api.reportarResena(r.id, motivo); setReportando(false); setMotivo(''); toast('Gracias. El equipo de MAMAYS lo revisará.', 'info') }
+    catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
+  }
   async function remove() {
     try { await api.deleteComment(r.id); toast('Comentario eliminado', 'info'); onChanged?.() } catch (e) { toast(mensajeError(e), 'error') }
   }
@@ -52,13 +59,24 @@ export function ReviewItem({ r, canReply, onChanged, label }: { r: Review; canRe
           <div className="mt-1 flex gap-3">
             {canReply && !replying && <button onClick={() => setReplying(true)} className="text-xs font-bold text-guinda">{r.reply ? 'Editar respuesta' : 'Responder'}</button>}
             {profile?.id === r.author_id && r.kind === 'comment' && <button onClick={remove} className="inline-flex items-center gap-1 text-xs font-semibold text-gris"><Trash2 size={12} /> Eliminar</button>}
+            {profile && profile.id !== r.author_id && profile.role !== 'admin' && !reportando && <button onClick={() => setReportando(true)} className="inline-flex items-center gap-1 text-xs font-semibold text-gris" aria-label={`Reportar opinión de ${r.author_name}`}><Flag size={12} /> Reportar</button>}
           </div>
+          {reportando && (
+            <div className="mt-2 rounded-xl bg-crema-200 p-2" data-testid="reportar-resena">
+              <p className="text-[12.5px] text-gris">¿Qué tiene de malo? (insultos, datos personales, algo falso…) El equipo lo revisa; no se borra solo.</p>
+              <input className="field-input mt-1 text-sm" value={motivo} maxLength={200} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo" aria-label="Motivo del reporte" />
+              <div className="mt-2 flex gap-2">
+                <Button full={false} className="!py-2 text-sm" onClick={reportar} loading={busy} disabled={motivo.trim().length < 3}>Enviar reporte</Button>
+                <Button full={false} variant="tertiary" className="!py-2 text-sm" onClick={() => setReportando(false)}>Cancelar</Button>
+              </div>
+            </div>
+          )}
           {replying && (
             <div className="mt-2">
               <textarea className="field-input min-h-16 text-sm" value={reply} onChange={(e) => setReply(e.target.value)} maxLength={500} placeholder="Escribe tu respuesta…" />
               <div className="mt-2 flex gap-2">
                 <Button full={false} className="!py-2 text-sm" onClick={saveReply} loading={busy}>Publicar</Button>
-                <Button full={false} variant="secondary" className="!py-2 text-sm" onClick={() => { setReplying(false); setReply(r.reply) }}>Cancelar</Button>
+                <Button full={false} variant="tertiary" className="!py-2 text-sm" onClick={() => { setReplying(false); setReply(r.reply) }}>Cancelar</Button>
               </div>
             </div>
           )}
@@ -110,5 +128,27 @@ export function DishComments({ dishId }: { dishId: string }) {
         <ul className="mt-2 divide-y divide-borde">{items.map((r) => <ReviewItem key={r.id} r={r} onChanged={load} />)}</ul>
       )}
     </section>
+  )
+}
+
+/** «Lo que dicen de ti»: tarjetas cálidas con ollitas (nunca tenedores para la mamita) */
+export function ComentariosOllitas({ reviews }: { reviews: Review[] }) {
+  return (
+    <ul className="mt-3 space-y-3" data-testid="comentarios-ollitas">
+      {reviews.map((r) => (
+        <li key={r.id} className="tarjeta p-4">
+          <div className="flex items-center gap-3">
+            <Avatar name={r.author_name} size={40} />
+            <div className="min-w-0 flex-1">
+              <b className="block truncate text-[14.5px] text-tinta">{r.author_name}</b>
+              <span className="text-[11px] text-gris">{haceCuanto(r.created_at)}</span>
+            </div>
+            {r.rating != null && <Ollitas value={r.rating} size={15} />}
+          </div>
+          {r.body && <p className="mt-2 text-[14.5px] leading-snug text-tinta">“{r.body}”</p>}
+          {r.reply && <p className="mt-2 rounded-2xl bg-guinda-50 px-3 py-2 text-[13px]"><b className="text-guinda">La mamita respondió: </b>{r.reply}</p>}
+        </li>
+      ))}
+    </ul>
   )
 }

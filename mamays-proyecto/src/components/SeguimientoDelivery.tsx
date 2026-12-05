@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
+import { capaBase } from '../lib/mapaBase'
 import 'leaflet/dist/leaflet.css'
 import { MapPin, Navigation, Ruler, Timer } from 'lucide-react'
 import type { Order } from '../lib/types'
 import { estimateRoute, fmtKm, getRoute, type LatLng, type RouteResult } from '../lib/route'
 import { IconoEtapa, RepartidorMoto } from './Etapas'
 
-const OLLA = `<div class="mk-cuerpo"><svg viewBox="0 0 56 64" width="40" height="46" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path class="mk-vapor" d="M22 15c-4-4 4-6 0-11"/><path class="mk-vapor" style="animation-delay:.7s" d="M34 15c-4-4 4-6 0-11"/></g><path d="M28 62 L21 50 h14 Z" fill="#D33434"/><path d="M9 24 C6 34 10 51 28 52 C46 51 50 34 47 24 Z" fill="#B4532E" stroke="#D33434" stroke-width="3"/><ellipse cx="28" cy="24" rx="21" ry="5.5" fill="#7A321C" stroke="#D33434" stroke-width="3"/><ellipse cx="28" cy="24.5" rx="16" ry="3" fill="#F4B54C"/></svg></div>`
+const OLLA = `<div class="mk-cuerpo"><svg viewBox="0 0 56 64" width="40" height="46" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path class="mk-vapor" d="M22 15c-4-4 4-6 0-11"/><path class="mk-vapor" style="animation-delay:.7s" d="M34 15c-4-4 4-6 0-11"/></g><path d="M28 62 L21 50 h14 Z" fill="#D80062"/><path d="M9 24 C6 34 10 51 28 52 C46 51 50 34 47 24 Z" fill="#B4532E" stroke="#D80062" stroke-width="3"/><ellipse cx="28" cy="24" rx="21" ry="5.5" fill="#7A321C" stroke="#D80062" stroke-width="3"/><ellipse cx="28" cy="24.5" rx="16" ry="3" fill="#F4B54C"/></svg></div>`
 const CASA = `<div class="mk-cuerpo"><svg viewBox="0 0 64 64" width="42" height="42" aria-hidden="true"><path d="M32 62 L25 52 h14 Z" fill="#2E9C6A"/><path d="M12 30L32 12l20 18v22H12Z" fill="#FFE3C2" stroke="#2E9C6A" stroke-width="3"/><path d="M8 32L32 10l24 22" fill="none" stroke="#C2452D" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="27" y="36" width="10" height="16" rx="2" fill="#8A5E33"/><rect x="16" y="34" width="8" height="7" rx="1.5" fill="#8ED1F2"/><rect x="40" y="34" width="8" height="7" rx="1.5" fill="#8ED1F2"/></svg></div>`
-const MOTO = `<div class="mk-cuerpo esc-moto"><svg viewBox="0 0 64 64" width="46" height="46" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#fff" stroke="#FE504F" stroke-width="3"/><g transform="translate(4 6) scale(.88)"><rect x="14" y="18" width="17" height="15" rx="3" fill="#D33434"/><circle cx="40" cy="14" r="6.5" fill="#E8382F"/><path d="M34 21c3-1 7 0 8 4l2 9h-9z" fill="#F26B3A"/><path d="M12 44c0-5 4-9 9-9h17l9-13" fill="none" stroke="#E8382F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M28 44h16c2-6-2-10-6-10" fill="#E8382F"/><circle cx="16" cy="48" r="7" fill="#2E2326"/><circle cx="48" cy="48" r="7" fill="#2E2326"/><circle cx="16" cy="48" r="3" fill="#C9D2DA"/><circle cx="48" cy="48" r="3" fill="#C9D2DA"/></g></svg></div>`
+const MOTO = `<div class="mk-cuerpo esc-moto"><svg viewBox="0 0 64 64" width="46" height="46" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#fff" stroke="#E8137A" stroke-width="3"/><g transform="translate(4 6) scale(.88)"><rect x="14" y="18" width="17" height="15" rx="3" fill="#D80062"/><circle cx="40" cy="14" r="6.5" fill="#E8382F"/><path d="M34 21c3-1 7 0 8 4l2 9h-9z" fill="#F26B3A"/><path d="M12 44c0-5 4-9 9-9h17l9-13" fill="none" stroke="#E8382F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M28 44h16c2-6-2-10-6-10" fill="#E8382F"/><circle cx="16" cy="48" r="7" fill="#2E2326"/><circle cx="48" cy="48" r="7" fill="#2E2326"/><circle cx="16" cy="48" r="3" fill="#C9D2DA"/><circle cx="48" cy="48" r="3" fill="#C9D2DA"/></g></svg></div>`
 
 /** Punto del recorrido que corresponde al avance p (0 = cocina, 1 = tu casa) */
 function puntoEn(path: [number, number][], p: number): [number, number] {
@@ -58,11 +59,11 @@ export function SeguimientoDelivery({ o, cocina, destino, destinoAprox }: { o: O
     if (!el.current || path.length < 2) return
     if (!mapa.current) {
       mapa.current = L.map(el.current, { zoomControl: false, attributionControl: true, scrollWheelZoom: false })
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(mapa.current)
+      capaBase(mapa.current, { maxZoom: 18 })
     }
     const m = mapa.current
     const capa = L.layerGroup().addTo(m)
-    L.polyline(path, { color: '#FE504F', weight: 6, opacity: 0.9, dashArray: ruta?.estimado ? '8 9' : undefined }).addTo(capa)
+    L.polyline(path, { color: '#E8137A', weight: 6, opacity: 0.9, dashArray: ruta?.estimado ? '8 9' : undefined }).addTo(capa)
     L.marker(path[0], { icon: L.divIcon({ className: 'mk-olla', html: OLLA, iconSize: [40, 46], iconAnchor: [20, 46] }), title: `Cocina de ${o.mamita_name}` }).bindTooltip(`Cocina de ${o.mamita_name}`).addTo(capa)
     L.marker(path[path.length - 1], { icon: L.divIcon({ className: 'mk-olla', html: CASA, iconSize: [42, 42], iconAnchor: [21, 42] }), title: 'Tu dirección' }).bindTooltip(destinoAprox ? 'Tu zona (aprox.)' : 'Tu dirección').addTo(capa)
     moto.current = L.marker(path[0], { icon: L.divIcon({ className: 'mk-moto', html: MOTO, iconSize: [46, 46], iconAnchor: [23, 23] }), zIndexOffset: 1000, title: 'Tu pedido' }).addTo(capa)
@@ -77,7 +78,7 @@ export function SeguimientoDelivery({ o, cocina, destino, destinoAprox }: { o: O
   return (
     <section className="mt-4 overflow-hidden rounded-[24px] border border-borde bg-white" aria-label="¿Dónde está mi pedido?" data-testid="seguimiento-delivery">
       {llego ? (
-        <div className="flex items-center gap-3 bg-gradient-to-r from-[#FFF0EA] to-[#FFE1D6] p-4" data-testid="llego">
+        <div className="flex items-center gap-3 bg-gradient-to-r from-[#FCE7F1] to-[#FFE1D6] p-4" data-testid="llego">
           <IconoEtapa tipo="llegada" size={64} />
           <div><div className="font-serif text-[22px] font-extrabold leading-tight text-tinta">¡Tu pedido llegó!</div>
             <p className="text-[13px] text-cafe">Está en tu dirección{o.delivery_address ? ` (${o.delivery_address})` : ''}. ¡Sal a recibirlo! 🍲</p></div>

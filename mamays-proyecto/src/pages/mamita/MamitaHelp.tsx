@@ -14,12 +14,11 @@ export function PrimerosPasos({ dishCount }: { dishCount: number }) {
     { ok: !!profile?.avatar_url, t: 'Pon tu foto de perfil', to: '/mamita/perfil' },
     { ok: (profile?.home_description ?? '').length > 10, t: 'Cuenta cómo es tu cocina', to: '/mamita/perfil' },
     { ok: dishCount > 0, t: 'Publica tu primer platito', to: '/mamita/platos/nuevo' },
-    { ok: !!profile?.yape_phone, t: 'Registra tu Yape para cobrar', to: '/mamita/perfil' },
   ]
   const done = items.filter((i) => i.ok).length
   if (done === items.length) return null
   return (
-    <section className="mb-5 rounded-[22px] border border-[#FCD5D2] bg-guinda-50 p-4" aria-label="Primeros pasos">
+    <section className="mb-5 rounded-[22px] border border-[#F8C9DE] bg-guinda-50 p-4" aria-label="Primeros pasos">
       <div className="flex items-center justify-between">
         <div className="font-serif text-lg font-bold">Primeros pasos</div>
         <span className="text-xs font-bold text-guinda">{done}/{items.length}</span>
@@ -71,17 +70,17 @@ const GUIA: { id: string; icon: ReactNode; title: string; intro: string; pasos: 
       { t: 'Revisa el pedido', d: 'Quién pide, qué platos y extras, si es delivery, recojo o para comer en tu hogar, y cómo pagó.' },
       { t: 'Acepta o rechaza', d: 'Si no puedes atenderlo, recházalo con un motivo amable. El comensal recibe el aviso.' },
       { t: 'Marca cada paso', d: 'Empezar a preparar → Listo (o Salió para delivery) → Entregado. El comensal lo ve al instante.' },
-      { t: '“Salió para delivery” avisa solo', d: 'El comensal recibe: “Tu almuerzo ya salió. Llegará entre 12:30 y 1:30 p. m.”. No necesitas escribirle.' },
+      { t: '“Salió para delivery” avisa solo', d: 'El comensal recibe: “Tu pedido ya salió. Llega dentro de su horario de entrega”, con el horario que elegiste en tu platito. No necesitas escribirle.' },
       { t: 'Delivery: abre la ruta', d: 'Toca “Ruta en Google Maps” para llegar a la dirección.' },
     ],
     cta: { label: 'Ver mis pedidos', to: '/mamita/pedidos' },
   },
   {
-    id: 'cobros', icon: <Banknote />, title: 'Cobros', intro: 'Hay 3 formas de pago.',
+    id: 'cobros', icon: <Banknote />, title: 'Cobros', intro: 'Todos los pagos llegan al número de MAMAYS (Yape o Plin).',
     pasos: [
-      { t: 'Yape y tarjeta en línea', d: 'Si dice “pagado en línea ✓”, el cobro ya está confirmado. No necesitas revisar nada más.' },
-      { t: 'Yape con constancia', d: 'Toca “Ver constancia” y revisa en tu app de Yape que llegó el monto antes de aceptar.' },
-      { t: 'Efectivo', d: 'Cobras al entregar. Ten sencillo a la mano.' },
+      { t: 'Un solo número', d: 'El comensal paga por Yape o Plin al +51 982 377 173 (MAMAYS). Tú no necesitas registrar tu Yape ni tu Plin.' },
+      { t: 'Constancia y código', d: 'En cada pedido ves la captura y el código de verificación del pago. Tócalo en “Ver constancia”.' },
+      { t: 'Tu parte', d: 'MAMAYS te entrega lo de tus platitos (menos la comisión por plato). El delivery es del aliado.' },
     ],
   },
   {
@@ -105,7 +104,7 @@ const GUIA: { id: string; icon: ReactNode; title: string; intro: string; pasos: 
     pasos: [
       { t: 'Cambia tu foto', d: 'En “Mi perfil”, toca el ícono de cámara sobre tu foto.' },
       { t: 'Cuenta cómo es tu cocina', d: 'Agrega fotos de tu cocina limpia y ordenada. Tú decides si se muestra.' },
-      { t: 'Tu Yape', d: 'Registra el titular y el número para recibir pagos con constancia.' },
+      { t: 'Tus pagos', d: 'No registras ningún número: los comensales pagan por Yape o Plin al número de MAMAYS y MAMAYS te entrega tu parte.' },
     ],
     cta: { label: 'Ir a mi perfil', to: '/mamita/perfil' },
   },
@@ -140,7 +139,7 @@ export function MamitaGuide() {
         {GUIA.map((g, gi) => {
           const isOpen = open === g.id
           return (
-            <section key={g.id} className={`overflow-hidden rounded-[22px] border bg-white ${isOpen ? 'border-guinda/40 shadow-[0_10px_24px_-16px_rgb(211_52_52/0.7)]' : 'border-borde'}`}>
+            <section key={g.id} className={`overflow-hidden rounded-[22px] border bg-white ${isOpen ? 'border-guinda/40 shadow-[0_10px_24px_-16px_rgb(216_0_98/0.7)]' : 'border-borde'}`}>
               <button onClick={() => setOpen(isOpen ? '' : g.id)} aria-expanded={isOpen} className="flex w-full items-center gap-3 p-4 text-left">
                 <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-guinda-50 text-guinda">{g.icon}</span>
                 <span className="flex-1"><span className="block text-[11px] font-bold text-gris">PASO {gi + 1}</span><span className="block font-bold">{g.title}</span></span>

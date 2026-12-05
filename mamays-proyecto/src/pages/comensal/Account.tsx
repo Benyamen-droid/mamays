@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ChefHat, ChevronRight, CookingPot, DoorOpen, Lock, MapPin, Phone, ReceiptText, RotateCcw, Store, Trophy, Truck, Users, UtensilsCrossed } from 'lucide-react'
+import { ChefHat, ChevronRight, CookingPot, DoorOpen, Lock, MapPin, Phone, ReceiptText, RotateCcw, Store, Trophy, Truck, Users, UtensilsCrossed , Trash2 } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { useAuth, useCart, useToast } from '../../context/AppContext'
 import { mensajeCerrado, useCierre } from '../../context/Cierre'
@@ -8,14 +8,18 @@ import { Ollitas, Tenedores } from '../../components/Cocina'
 import { ACTIVE_STATUSES, ALERGENOS, PAYMENT_LABEL, STATUS_LABEL, ZONAS, ZONA_COORDS } from '../../lib/constants'
 import type { DishView, MamitaPublic, Order, Reputacion } from '../../lib/types'
 import { celularValido, fechaHora, soles } from '../../lib/format'
-import { AvisoSalida, OrderItems, OrderTimeline, OrderTotals, StatusBadge } from '../../components/orders'
+import { AvisoSalida, OrderItems, OrderTimeline, OrderTotals, PasosPedido, StatusBadge } from '../../components/orders'
 import { CREDITS, photoPage } from '../../data/realPhotos'
-import { Avatar, BackButton, Button, Card, CheckGrid, DishPhoto, EmptyState, Eyebrow, Field, ImagePicker, Loading, PageTitle, Screen, Sheet } from '../../components/ui'
+import { Avatar, Button, Card, CheckGrid, DishPhoto, EmptyState, Field, ImagePicker, Loading, PageTitle, Screen, Sheet } from '../../components/ui'
 import { StarsInput, StarsRow } from '../../components/reviews'
 import { PerfilResumen } from './PerfilResumen'
 import { RouteCard } from '../../components/RouteCard'
 import { SeguimientoDelivery } from '../../components/SeguimientoDelivery'
 import { RegistroAvisos } from '../../components/RegistroAvisos'
+import { AdornosColgantes } from '../../components/Navidad'
+import { PagoDeliveryAliado, deliveryDirecto } from '../../components/PagoDelivery'
+import { SeguimientoReparto } from '../../components/SeguimientoReparto'
+import { enlaceMaps } from '../../components/RutaReparto'
 import type { LatLng } from '../../lib/route'
 
 /* ===================== MIS PEDIDOS ===================== */
@@ -47,12 +51,14 @@ type FiltroHist = 'todos' | 'entregado' | 'cancelado' | 'mes'
 export function HistorialPedidos({ orders }: { orders: Order[] }) {
   const [f, setF] = useState<FiltroHist>('todos')
   const [cuantos, setCuantos] = useState(12)
+  const [quitar, setQuitar] = useState<Order | null>(null)
+  const [ocultos, setOcultos] = useState<string[]>([])
   const cart = useCart()
   const cierre = useCierre()
   const nav = useNavigate()
   const { toast } = useToast()
   const mes = new Date().toISOString().slice(0, 7)
-  const lista = orders.filter((o) => f === 'todos' || (f === 'entregado' ? o.status === 'entregado' : f === 'cancelado' ? ['cancelado', 'rechazado', 'expirado'].includes(o.status) : o.created_at.slice(0, 7) === mes))
+  const lista = orders.filter((o) => !ocultos.includes(o.id)).filter((o) => f === 'todos' || (f === 'entregado' ? o.status === 'entregado' : f === 'cancelado' ? ['cancelado', 'rechazado', 'expirado'].includes(o.status) : o.created_at.slice(0, 7) === mes))
   const entregados = orders.filter((o) => o.status === 'entregado')
   const gastado = entregados.reduce((a, o) => a + o.total, 0)
   async function repetir(o: Order) {
@@ -81,8 +87,10 @@ export function HistorialPedidos({ orders }: { orders: Order[] }) {
       {lista.length === 0 ? <p className="rounded-2xl bg-crema-200 p-4 text-center text-sm text-gris">No hay pedidos con este filtro.</p> : (
         <div className="space-y-3">
           {lista.slice(0, cuantos).map((o) => (
-            <div key={o.id}>
+            <div key={o.id} className="relative">
               <OrderRow o={o} />
+              <button onClick={() => setQuitar(o)} aria-label={`Eliminar ${o.code} de mi historial`} data-testid="eliminar-historial"
+                className="absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-full bg-white/90 text-gris shadow-sm hover:text-[#a32020]"><Trash2 size={15} /></button>
               {o.status === 'entregado' && (
                 <button onClick={() => repetir(o)} disabled={!cierre.abierto}
                   className="-mt-2 ml-auto flex items-center gap-1.5 rounded-b-2xl bg-guinda-50 px-4 pb-2 pt-3 text-xs font-bold text-guinda disabled:text-gris">
@@ -94,12 +102,19 @@ export function HistorialPedidos({ orders }: { orders: Order[] }) {
           {lista.length > cuantos && <Button variant="secondary" onClick={() => setCuantos(cuantos + 12)}>Ver {Math.min(12, lista.length - cuantos)} pedidos más</Button>}
         </div>
       )}
+      <Sheet open={!!quitar} onClose={() => setQuitar(null)} title="¿Quitar este pedido de tu historial?">
+        <p className="text-sm text-gris">El pedido <b>{quitar?.code}</b> ya terminó. Dejarás de verlo en tu lista; tus monedas y calificaciones se mantienen.</p>
+        <div className="mt-5 space-y-2">
+          <Button variant="danger" onClick={async () => { const q = quitar!; setQuitar(null); try { await api.ocultarPedido(q.id); setOcultos((x) => [...x, q.id]); toast('Lo quitamos de tu historial', 'info') } catch (e) { toast(mensajeError(e), 'error') } }}>Sí, quitarlo</Button>
+          <Button variant="tertiary" onClick={() => setQuitar(null)}>Dejarlo</Button>
+        </div>
+      </Sheet>
     </section>
   )
 }
 
 /** Lo mejor de MAMAYS: mamitas con más ollitas y platitos con más tenedores */
-function MejorCalificados() {
+export function MejorCalificados() {
   const [ms, setMs] = useState<MamitaPublic[] | null>(null)
   const [ds, setDs] = useState<DishView[]>([])
   useEffect(() => {
@@ -161,18 +176,10 @@ function MiReputacion({ id }: { id: string }) {
   )
 }
 
-/** Historial dentro del perfil */
-function HistorialPerfil() {
-  const [orders, setOrders] = useState<Order[] | null>(null)
-  useEffect(() => { api.listMyOrders().then(setOrders).catch(() => setOrders([])) }, [])
-  if (!orders) return <Loading />
-  if (!orders.length) return <EmptyState icon={<ReceiptText />} title="Aún no tienes pedidos" text="Tu historial aparecerá aquí." />
-  return <HistorialPedidos orders={orders} />
-}
 
 function OrderRow({ o, highlight }: { o: Order; highlight?: boolean }) {
   return (
-    <Link to={`/comensal/pedidos/${o.id}`} className={`block rounded-[20px] border p-4 ${highlight ? 'border-guinda/40 bg-white shadow-[0_8px_24px_-14px_rgb(211_52_52/0.6)]' : 'border-borde bg-white'}`}>
+    <Link to={`/comensal/pedidos/${o.id}`} className={`block rounded-[20px] border p-4 ${highlight ? 'border-guinda/40 bg-white shadow-[0_8px_24px_-14px_rgb(216_0_98/0.6)]' : 'border-borde bg-white'}`}>
       <div className="flex items-center justify-between">
         <span className="font-mono text-xs font-bold text-gris">{o.code}</span>
         <StatusBadge s={o.status} />
@@ -237,13 +244,19 @@ export function OrderDetail() {
 
   return (
     <Screen>
-      <BackButton to="/comensal/pedidos" label="Mis pedidos" />
-      <div className="mt-2 flex items-center justify-between">
-        <Eyebrow>Seguimiento de tu pedido</Eyebrow>
-        <StatusBadge s={o.status} />
+      <div className="hero-coral -mx-5 -mt-5 mb-4 rounded-b-[30px] px-5 pb-6 pt-4 text-white">
+        <AdornosColgantes />
+        <div className="relative z-[1]">
+          <Link to="/comensal/pedidos" className="inline-flex items-center gap-1 text-[13px] font-bold text-white/90"><ChevronRight size={16} className="rotate-180" /> Mis pedidos</Link>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <p className="text-[12px] font-extrabold uppercase tracking-[.12em] text-[#FFE07A]">Tu pedido</p>
+            <StatusBadge s={o.status} />
+          </div>
+          <h1 className="mt-1 font-mono text-[26px] font-bold">{o.code}</h1>
+          <p className="text-[13.5px] text-white/90">{o.mamita_name} · {fechaHora(o.created_at)}</p>
+        </div>
       </div>
-      <h1 className="mt-1 font-mono text-2xl font-bold">{o.code}</h1>
-      <p className="text-sm text-gris">{o.mamita_name} · {fechaHora(o.created_at)}</p>
+      <PasosPedido o={o} />
 
       {o.status === 'reservado' && (
         <div className="mt-4 rounded-2xl bg-[#fff4ea] p-4 text-sm text-[#9a4b0f]">
@@ -253,6 +266,17 @@ export function OrderDetail() {
       )}
 
       <AvisoSalida o={o} />
+      {/* v7.0 · repartidor aliado: mismo estado y ruta que ven la mamá y el repartidor */}
+      {o.mode === 'delivery' && o.delivery_aliado && ['listo', 'en_camino'].includes(o.status) && <SeguimientoReparto o={o} cocina={mamitaPos} />}
+      {/* v7.0 · comer en casa: «Listo, te esperamos» con «Cómo llegar» (la dirección exacta solo con pedido pagado y aceptado) */}
+      {o.mode === 'en_casa' && o.status === 'listo' && (
+        <div className="mt-4 rounded-[22px] bg-[#E6F7EE] p-4 text-center" data-testid="listo-te-esperamos">
+          <p className="font-serif text-[22px] font-extrabold text-[#1d6b41]">🍽️ ¡Listo, te esperamos!</p>
+          <p className="text-[14px] text-cafe">{o.mamita_name} ya tiene tu mesa servida{o.pickup_address ? ` en ${o.pickup_address}` : ''}.</p>
+          <a href={enlaceMaps(o.pickup_lat != null && o.pickup_lng != null ? { lat: o.pickup_lat, lng: o.pickup_lng } : null, null, o.pickup_address || o.mamita_name + ', Puno')} target="_blank" rel="noreferrer"
+            className="mt-3 flex min-h-[54px] items-center justify-center gap-2 rounded-[18px] bg-[#1A73E8] text-[17px] font-extrabold text-white" data-testid="como-llegar">📍 Cómo llegar</a>
+        </div>
+      )}
       {o.mode === 'delivery' && ACTIVE_STATUSES.includes(o.status) && o.status !== 'reservado' && (
         <SeguimientoDelivery o={o} cocina={mamitaPos}
           destino={o.delivery_lat != null && o.delivery_lng != null ? { lat: o.delivery_lat, lng: o.delivery_lng } : zonaMia}
@@ -272,6 +296,7 @@ export function OrderDetail() {
         ) : null
       )}
 
+      {deliveryDirecto(o) && !['entregado', 'cancelado', 'expirado', 'rechazado'].includes(o.status) && <div className="mt-4"><PagoDeliveryAliado pedidos={[o]} /></div>}
       <Card className="mt-4">
         <OrderItems o={o} />
         <div className="mt-3"><OrderTotals o={o} /></div>
@@ -281,7 +306,7 @@ export function OrderDetail() {
           ) : (
             <div className="flex gap-2">{o.mode === 'en_casa' ? <DoorOpen size={16} className="mt-0.5 shrink-0 text-guinda" /> : <Store size={16} className="mt-0.5 shrink-0 text-guinda" />}
               <span>
-                {o.mode === 'en_casa' ? `Comer en el hogar · ${o.guests} ${o.guests === 1 ? 'persona' : 'personas'}` : 'Recojo'}
+                {o.mode === 'en_casa' ? `Comer en casa de mamita · ${o.guests} ${o.guests === 1 ? 'persona' : 'personas'}` : 'Recojo'}
                 {o.pickup_address ? <> en <b>{o.pickup_address}</b></> : ' · la dirección aparece cuando la mamita acepte'}
                 {o.mode === 'en_casa' && o.terms_accepted_at && <span className="block text-xs text-ok">✓ Aceptaste los términos de seguridad y convivencia</span>}
               </span>
@@ -297,8 +322,11 @@ export function OrderDetail() {
         </div>
       </Card>
 
-      {['reservado', 'enviado'].includes(o.status) && (
-        <Button variant="danger" className="mt-4" onClick={() => setAskCancel(true)}>Cancelar pedido</Button>
+      {['reservado', 'enviado', 'aceptado'].includes(o.status) && (
+        <div className="mt-4">
+          <Button variant="danger" onClick={() => setAskCancel(true)} data-testid="cancelar-pedido">Cancelar pedido</Button>
+          <p className="mt-1.5 text-center text-[12px] text-gris">Puedes cancelarlo mientras la mamita aún no empieza a cocinarlo.</p>
+        </div>
       )}
 
       {o.status === 'entregado' && (
@@ -335,10 +363,10 @@ export function OrderDetail() {
         </Card>
       )}
       <Sheet open={askCancel} onClose={() => setAskCancel(false)} title="¿Cancelar este pedido?">
-        <p className="text-sm text-gris">La mamita dejará de prepararlo. Si ya yapeaste, coordina la devolución con ella.</p>
+        <p className="text-sm text-gris">{o.status === 'aceptado' ? 'La mamita ya lo aceptó, pero aún no lo empieza a cocinar. Le avisaremos para que no lo prepare.' : 'Le avisaremos a la mamita para que no lo prepare.'} Si ya le pagaste, ella te devolverá el pago; si no, escríbele con confianza desde el chat 💬</p>
         <div className="mt-5 space-y-2">
           <Button variant="danger" onClick={cancel}>Sí, cancelar pedido</Button>
-          <Button variant="secondary" onClick={() => setAskCancel(false)}>Mantener pedido</Button>
+          <Button variant="tertiary" onClick={() => setAskCancel(false)}>Mantener pedido</Button>
         </div>
       </Sheet>
     </Screen>
@@ -354,8 +382,9 @@ export function ComensalProfile() {
   const [f, setF] = useState(() => ({ ...profile!, allergies: profile!.allergies.length ? profile!.allergies : ['Ninguna'] }))
   const [busy, setBusy] = useState(false)
   const [credits, setCredits] = useState(false)
-  const [tab, setTab] = useState<'resumen' | 'historial' | 'datos'>('resumen')
+  const [tab, setTab] = useState<'resumen' | 'datos'>('resumen')
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
+  const irA = (id: string) => { setTab('datos'); setTimeout(() => document.getElementById(`perfil-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80) }
 
   async function save() {
     if (!celularValido(f.phone)) return toast('Celular no válido', 'error')
@@ -368,18 +397,46 @@ export function ComensalProfile() {
 
   return (
     <Screen>
-      <div className="mb-4 flex items-center gap-4">
-        <Avatar name={f.full_name} url={f.avatar_url} size={72} />
-        <div><div className="eyebrow">Mi perfil</div><h1 className="font-serif text-[26px] font-bold leading-tight">{profile!.full_name}</h1><p className="text-sm text-gris">{profile!.email}</p></div>
+      <div className="hero-coral -mx-5 -mt-5 mb-4 rounded-b-[30px] px-5 pb-6 pt-5 text-white">
+        <AdornosColgantes />
+        <div className="relative z-[1] flex items-center gap-4">
+          <div className="rounded-full ring-4 ring-white/40"><Avatar name={f.full_name} url={f.avatar_url} size={72} /></div>
+          <div className="min-w-0"><div className="text-[12px] font-extrabold uppercase tracking-[.12em] text-[#FFE07A]">Mi perfil</div>
+            <h1 className="font-serif text-[25px] font-extrabold leading-tight">¡Hola, {profile!.full_name.split(' ')[0]}! 👋</h1>
+            <p className="truncate text-[13.5px] text-white/90">Qué bueno verte por aquí ❤️</p></div>
+        </div>
       </div>
-      <div className="mb-4 grid grid-cols-3 gap-1 rounded-2xl bg-crema-200 p-1" role="tablist">
-        {([['resumen', 'Sobre mí'], ['historial', 'Historial'], ['datos', 'Mis datos']] as const).map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`rounded-xl py-2 text-sm font-bold ${tab === k ? 'bg-white text-guinda shadow-sm' : 'text-cafe'}`}>{l}</button>
+      <div className="grid grid-cols-3 gap-2.5" data-testid="menu-perfil">
+        {([['🧾', 'Mis pedidos', () => nav('/comensal/pedidos')], ['❤️', 'Mis favoritos', () => nav('/comensal/favoritos')], ['🪙', 'Mis monedas', () => nav('/comensal/monedas')],
+          ['👤', 'Mis datos', () => setTab('datos')], ['🍲', 'Mis preferencias', () => irA('preferencias')], ['🛡️', 'Mis alergias', () => irA('alergias')]] as const).map(([e, l, go]) => (
+          <button key={l} onClick={go} className="tarjeta flex flex-col items-center gap-1.5 px-1 py-3.5 text-center">
+            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-guinda-50 text-[25px]" aria-hidden>{e}</span>
+            <span className="text-[12.5px] font-extrabold leading-tight text-tinta">{l}</span>
+          </button>
         ))}
       </div>
-      {tab === 'resumen' ? <><PerfilResumen profile={profile!} /><MiReputacion id={profile!.id} /><MejorCalificados /></>
-        : tab === 'historial' ? <HistorialPerfil /> : (
+      <Link to="/comensal/mensajes" className="tarjeta mt-2.5 flex items-center gap-3 p-3">
+        <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>💬</span>
+        <span className="flex-1"><b className="block text-[14.5px] text-tinta">Mis mensajes</b><span className="text-[12px] text-gris">Tus charlas con las mamitas</span></span>
+        <ChevronRight size={18} className="text-gris" />
+      </Link>
+      <Link to="/comensal/eventos" className="tarjeta mt-2.5 flex items-center gap-3 p-3">
+        <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>🎉</span>
+        <span className="flex-1"><b className="block text-[14.5px] text-tinta">Mis eventos</b><span className="text-[12px] text-gris">Cumpleaños, reuniones y graduaciones</span></span>
+        <ChevronRight size={18} className="text-gris" />
+      </Link>
+      <div className="tarjeta mb-5 mt-2.5 flex items-center gap-3 p-3" data-testid="tarjeta-direccion">
+        <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>📍</span>
+        <span className="min-w-0 flex-1"><b className="block text-[14.5px] text-tinta">Dirección de entrega</b><span className="block truncate text-[12.5px] text-gris">{profile!.address || 'Aún no la agregas'}{profile!.zone ? ` · ${profile!.zone}` : ''}</span></span>
+        <button onClick={() => irA('direccion')} className="rounded-full bg-guinda-50 px-3.5 py-2 text-[13px] font-extrabold text-guinda">Editar</button>
+      </div>
+      <div className="mb-4 grid grid-cols-2 gap-1 rounded-full bg-white p-1 sombra-suave" role="tablist">
+        {([['resumen', 'Sobre mí'], ['datos', 'Mis datos']] as const).map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`rounded-full py-2.5 text-sm font-extrabold transition ${tab === k ? 'bg-guinda text-white' : 'text-gris'}`}>{l}</button>
+        ))}
+      </div>
+      {tab === 'resumen' ? <><PerfilResumen profile={profile!} /><MiReputacion id={profile!.id} /></> : (
       <div className="space-y-4">
         <Field label="Foto de perfil" optional><ImagePicker images={f.avatar_url ? [f.avatar_url] : []} onChange={(v) => set('avatar_url', v[0] ?? '')} max={1} kind="avatar" label="Subir foto" /></Field>
         <Field label="Nombres y apellidos"><input className="field-input" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} /></Field>
@@ -387,17 +444,19 @@ export function ComensalProfile() {
           <Field label="Celular"><input className="field-input" inputMode="tel" value={f.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
           <Field label="Zona"><select className="field-input" value={f.zone} onChange={(e) => set('zone', e.target.value)}>{ZONAS.map((z) => <option key={z}>{z}</option>)}</select></Field>
         </div>
-        <Field label="Dirección de entrega"><input className="field-input" value={f.address} onChange={(e) => set('address', e.target.value)} /></Field>
-        <fieldset className="rounded-[20px] border border-borde bg-white p-4">
-          <legend className="px-2 font-semibold">Alergias e intolerancias</legend>
+        <div id="perfil-direccion"><Field label="Dirección de entrega"><input className="field-input" value={f.address} onChange={(e) => set('address', e.target.value)} /></Field></div>
+        <fieldset id="perfil-alergias" className="tarjeta p-4">
+          <legend className="sr-only">Alergias e intolerancias</legend>
+          <p className="mb-3 font-serif text-[19px] font-bold text-tinta">Mis alergias</p>
           <CheckGrid options={ALERGENOS} value={f.allergies} onChange={(v) => set('allergies', v)} noneLabel="Ninguna" />
           <p className="mt-2 text-xs text-gris">Usamos esto para avisarte y ocultar platos que no son para ti.</p>
         </fieldset>
         <Field label="Otras alergias" optional><input className="field-input" value={f.other_allergies} onChange={(e) => set('other_allergies', e.target.value)} /></Field>
+        <div id="perfil-preferencias" />
         <Field label="Preferencias de comida" optional><textarea className="field-input min-h-20" value={f.preferences} onChange={(e) => set('preferences', e.target.value)} /></Field>
         <Field label="Alimentos que deseas evitar" optional><textarea className="field-input min-h-20" value={f.avoid_foods} onChange={(e) => set('avoid_foods', e.target.value)} /></Field>
         <Button onClick={save} loading={busy}>Guardar cambios</Button>
-        <Button variant="secondary" onClick={async () => { await signOut(); nav('/') }}>Cerrar sesión</Button>
+        <Button variant="tertiary" onClick={async () => { await signOut(); nav('/') }}>Cerrar sesión</Button>
         <p className="flex items-center justify-center gap-1 text-center text-xs text-gris"><MapPin size={12} /> MAMAYS · Puno, Perú · {api.mode === 'demo' ? 'modo demo' : 'conectado'}</p>
         {api.mode === 'demo' && (
           <button onClick={() => setCredits(true)} className="mx-auto block text-xs font-semibold text-guinda underline">Créditos de las fotos de ejemplo</button>

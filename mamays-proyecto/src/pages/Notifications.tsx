@@ -31,7 +31,7 @@ function MiniCamino({ e, delivery }: { e: Etapa; delivery: boolean }) {
       <div className="flex items-center">
         {pasos.map((p, i) => (
           <div key={p} className="flex flex-1 items-center last:flex-none">
-            <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${i < idx ? 'border-ok bg-ok' : i === idx ? 'border-white shadow-[0_0_0_2px_#FE504F]' : 'border-borde bg-white'}`}
+            <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${i < idx ? 'border-ok bg-ok' : i === idx ? 'border-white shadow-[0_0_0_2px_#E8137A]' : 'border-borde bg-white'}`}
               style={i === idx ? { background: COLOR_ETAPA[p] } : undefined}>
               {i === idx ? <IconoEtapa tipo={p} size={18} anim={false} /> : i < idx ? <svg viewBox="0 0 12 12" className="h-3 w-3"><path d="M2 6l3 3 5-6" stroke="#fff" strokeWidth="2.2" fill="none" strokeLinecap="round" /></svg> : null}
             </span>
@@ -66,7 +66,11 @@ function Tarjeta({ n, onOpen, modo }: { n: AppNotification; onOpen: () => void; 
         </div>
       </div>
       <MiniCamino e={e} delivery={delivery} />
-      {n.order_id && <div className="mt-2.5 flex items-center justify-end gap-1 text-[12.5px] font-bold text-guinda">Ver mi pedido <ChevronRight size={15} /></div>}
+      {n.order_id && (/te esperamos/i.test(n.title + ' ' + n.body)
+        ? <div className="mt-2.5 flex justify-end"><span className="inline-flex items-center gap-1.5 rounded-full bg-[#1A73E8] px-3.5 py-1.5 text-[13px] font-extrabold text-white" data-testid="noti-como-llegar">📍 Cómo llegar</span></div>
+        : <div className="mt-2.5 flex items-center justify-end gap-1 text-[12.5px] font-bold text-guinda">Ver mi pedido <ChevronRight size={15} /></div>)}
+      {n.kind === 'evento' && <div className="mt-2.5 flex items-center justify-end gap-1 text-[12.5px] font-bold text-guinda">Ver el evento <ChevronRight size={15} /></div>}
+      {n.kind === 'mensaje' && <div className="mt-2.5 flex items-center justify-end gap-1 text-[12.5px] font-bold text-guinda">Abrir el chat <ChevronRight size={15} /></div>}
     </button>
   )
 }
@@ -104,7 +108,7 @@ export function NotificationsPage() {
           {grupos.map(([dia, ns]) => (
             <section key={dia}>
               <h2 className="mb-2 font-serif text-[15px] font-extrabold capitalize text-gris">{nombreDia(dia)}</h2>
-              <ul className="space-y-2.5">{ns.map((n) => <li key={n.id}><Tarjeta n={n} onOpen={() => open(n.order_id)} modo={n.order_id ? modos[n.order_id] : undefined} /></li>)}</ul>
+              <ul className="space-y-2.5">{ns.map((n) => <li key={n.id}><Tarjeta n={n} onOpen={() => (n.kind === 'mensaje' ? nav(`/${profile?.role === 'mamita' ? 'mamita' : 'comensal'}/mensajes`) : n.kind === 'evento' ? nav(`/${profile?.role === 'mamita' ? 'mamita' : 'comensal'}/eventos`) : open(n.order_id))} modo={n.order_id ? modos[n.order_id] : undefined} /></li>)}</ul>
             </section>
           ))}
         </div>

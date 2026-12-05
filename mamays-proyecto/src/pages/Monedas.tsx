@@ -5,11 +5,12 @@ import { api, mensajeError } from '../data'
 import { useAuth, useToast } from '../context/AppContext'
 import type { MisMonedas, PointsEntry, RankRow, Redemption, Reward } from '../lib/types'
 import { fechaHora, soles } from '../lib/format'
-import { Button, EmptyState, Eyebrow, Loading, Screen, Sheet } from '../components/ui'
+import { AdornosColgantes } from '../components/Navidad'
+import { Button, EmptyState, Loading, Screen, Sheet } from '../components/ui'
 
 const MOTIVO: Record<string, string> = {
   compra: 'Compra', primera_compra: 'Bono primera compra', venta: 'Venta', resena: 'Calificación',
-  cinco_estrellas: 'Calificación ★5', canje: 'Canje', ranking: 'Premio del ranking', devolucion: 'Devolución',
+  cinco_estrellas: 'Calificación con 5 ollitas', canje: 'Canje', ranking: 'Premio del ranking', devolucion: 'Devolución', cumpleanos: '¡Regalo de cumpleaños! 🎂',
 }
 
 /** Monedas Mamays: saldo, nivel, premios para canjear, ranking del mes e historial */
@@ -49,14 +50,15 @@ export function MonedasPage() {
 
   return (
     <Screen>
-      <Eyebrow>{esMamita ? 'Premios por tus ventas' : 'Premios por tus compras'}</Eyebrow>
-      <h1 className="mt-1 font-serif text-[30px] font-bold leading-tight">Monedas Mamays</h1>
-
-      <section className="mt-4 overflow-hidden rounded-[26px] bg-gradient-to-br from-[#FE504F] to-[#c8243c] p-5 text-white shadow-[0_16px_34px_-16px_rgb(200_36_60/0.9)]" aria-label="Tu saldo">
+      <section className="hero-coral -mx-5 -mt-5 rounded-b-[30px] px-5 pb-6 pt-5 text-white" aria-label="Tu saldo">
+        <AdornosColgantes />
+        <p className="relative z-[1] text-[12px] font-extrabold uppercase tracking-[.12em] text-[#FFE07A]">{esMamita ? 'Premios por tus ventas' : 'Premios por tus compras'}</p>
+        <h1 className="relative z-[1] mb-3 font-serif text-[27px] font-extrabold leading-tight">Tus monedas</h1>
+        <div className="relative z-[1]">
         <div className="flex items-start justify-between">
           <div>
             <div className="text-[12px] font-semibold text-white/85">Tu saldo</div>
-            <div className="mt-0.5 text-[44px] font-extrabold leading-none" data-testid="saldo-monedas">{mis.saldo}</div>
+            <div className="mt-0.5 text-[46px] font-extrabold leading-none"><span aria-hidden>🪙 </span><span data-testid="saldo-monedas">{mis.saldo}</span></div>
             <div className="mt-1 font-bold">🪙 monedas Mamays</div>
             <div className="mt-1 text-[12px] text-white/85">+{mis.ganadas_mes} este mes</div>
           </div>
@@ -72,15 +74,16 @@ export function MonedasPage() {
             {n.siguiente ? <>{mis.pedidos} de {n.meta} {esMamita ? 'ventas' : 'pedidos'} para <b>{n.siguiente}</b></> : <>¡Nivel máximo! Ganas ×{n.mult} en cada {esMamita ? 'venta' : 'compra'}.</>}
           </div>
         </div>
+        </div>
       </section>
 
-      <section className="mt-4 rounded-[20px] border border-borde bg-white p-4" aria-label="Cómo ganar monedas">
+      <section className="tarjeta mt-4 p-4" aria-label="Cómo ganar monedas">
         <div className="flex items-center gap-2 font-bold"><Sparkles size={17} className="text-guinda" /> Cómo ganar</div>
         <ul className="mt-2 space-y-1.5 text-[13px] text-cafe">
           {esMamita ? (
             <>
               <li>🪙 <b>1 moneda por cada S/ 1</b> que vendes (al entregar el pedido).</li>
-              <li>⭐ <b>+10</b> cuando un comensal te califica con 5 estrellas.</li>
+              <li>🍲 <b>+10</b> cuando un comensal te da 5 ollitas.</li>
               <li>🏆 Las 3 mamitas con más ventas del mes ganan <b>+100, +60 y +30</b>.</li>
               <li>📈 Con más ventas subes de nivel: Mamita estrella (×1,25) y Mamita de oro (×1,5).</li>
             </>
@@ -111,28 +114,31 @@ export function MonedasPage() {
         </section>
       )}
 
-      <div className="mt-5 grid grid-cols-3 gap-1 rounded-2xl bg-crema-200 p-1" role="tablist">
+      <div className="mt-5 grid grid-cols-3 gap-1 rounded-full bg-white p-1 sombra-suave" role="tablist">
         {([['premios', 'Premios', <Gift key="g" size={15} />], ['ranking', 'Ranking', <Trophy key="t" size={15} />], ['historial', 'Historial', <History key="h" size={15} />]] as const).map(([k, l, ic]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-[13px] font-bold ${tab === k ? 'bg-white text-guinda shadow-sm' : 'text-cafe'}`}>{ic} {l}</button>
+            className={`inline-flex items-center justify-center gap-1.5 rounded-full py-2.5 text-[13px] font-extrabold ${tab === k ? 'bg-guinda text-white' : 'text-gris'}`}>{ic} {l}</button>
         ))}
       </div>
 
       {tab === 'premios' && (
         <div className="mt-3 space-y-3">
+          <h2 className="font-serif text-[21px] font-bold text-tinta">Recompensas disponibles</h2>
           {premios.map((p) => {
             const falta = p.cost - mis.saldo
             return (
-              <article key={p.id} className="rounded-[20px] border border-borde bg-white p-4">
+              <article key={p.id} className="tarjeta p-4">
                 <div className="flex items-start gap-3">
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#fff4d6] text-xl">{p.kind === 'obsequio' ? '🎁' : p.kind === 'delivery_gratis' ? '🛵' : '🏷️'}</span>
+                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-guinda-50 text-[24px]">{p.kind === 'obsequio' ? '🎁' : p.kind === 'delivery_gratis' ? '🛵' : '🏷️'}</span>
                   <div className="flex-1">
                     <div className="font-bold">{p.name}</div>
                     <p className="text-[12.5px] text-gris">{p.description}</p>
+                    <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-guinda-50" role="progressbar" aria-label={`Progreso para ${p.name}`} aria-valuemin={0} aria-valuemax={p.cost} aria-valuenow={Math.min(p.cost, mis.saldo)}>
+                      <div className="h-full rounded-full bg-guinda" style={{ width: `${Math.min(100, (mis.saldo / p.cost) * 100)}%` }} /></div>
                     <div className="mt-2 flex items-center justify-between gap-2">
-                      <span className="whitespace-nowrap text-sm font-extrabold text-[#b98612]">🪙 {p.cost}</span>
+                      <span className="whitespace-nowrap text-sm font-extrabold text-tinta">🪙 {Math.min(mis.saldo, p.cost)} / {p.cost}</span>
                       <button onClick={() => setConfirmar(p)} disabled={falta > 0} aria-label={`Canjear ${p.name}`}
-                        className="rounded-full bg-guinda px-4 py-1.5 text-[13px] font-bold text-white disabled:bg-[#e6d4d9] disabled:text-gris">
+                        className="min-h-[38px] rounded-full bg-guinda px-4 text-[13px] font-extrabold text-white shadow-[0_6px_14px_-8px_rgb(216_0_98/0.9)] disabled:bg-guinda-50 disabled:text-guinda disabled:shadow-none">
                         {falta > 0 ? `Te faltan ${falta}` : 'Canjear'}
                       </button>
                     </div>
@@ -184,7 +190,7 @@ export function MonedasPage() {
             {confirmar.kind !== 'obsequio' && <p className="mt-1 text-[12.5px] text-gris">El cupón aparece en tu carrito y vale para un pedido{confirmar.kind === 'descuento' ? ` (hasta ${soles(confirmar.value)})` : ' con delivery'}. Si el pedido se cancela, vuelve a tu cuenta.</p>}
             <div className="mt-5 space-y-2">
               <Button onClick={canjear} loading={busy}>Canjear por 🪙 {confirmar.cost}</Button>
-              <Button variant="secondary" onClick={() => setConfirmar(null)}>Ahora no</Button>
+              <Button variant="tertiary" onClick={() => setConfirmar(null)}>Ahora no</Button>
             </div>
           </>
         )}

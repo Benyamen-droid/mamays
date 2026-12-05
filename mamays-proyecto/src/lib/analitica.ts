@@ -3,6 +3,12 @@
  * ventas, comisión de MAMAYS, días altos/bajos, horarios, platos, tipos de comensales y mamitas.
  * Todas las fechas y horas se agrupan en hora de Perú (America/Lima, UTC−5, sin horario de verano).
  */
+
+/** v7.0 · ¿El delivery de este pedido se pagó DIRECTO al aliado (fuera del pago a MAMAYS)? */
+export function deliveryAparte(o: Pick<AdminPedido, 'mode' | 'delivery_cost' | 'total' | 'subtotal' | 'discount'> & { delivery_pago_directo?: boolean }) {
+  if (o.delivery_pago_directo != null) return o.delivery_pago_directo
+  return o.mode === 'delivery' && o.delivery_cost > 0 && Math.abs(o.total - (o.subtotal - o.discount)) < 0.005
+}
 import type { AdminDatos, AdminPedido } from './types'
 
 const LIMA = 5 * 3600_000
@@ -17,8 +23,8 @@ export const fechaCorta = (key: string) => {
 }
 export function franja(h: number) { return h < 11 ? 'Mañana (antes de 11)' : h < 15 ? 'Mediodía (11–15)' : h < 18 ? 'Tarde (15–18)' : 'Noche (desde 18)' }
 const FRANJAS = ['Mañana (antes de 11)', 'Mediodía (11–15)', 'Tarde (15–18)', 'Noche (desde 18)']
-export const MODO_TXT: Record<string, string> = { delivery: 'Delivery', recojo: 'Recojo', en_casa: 'Comer en el hogar' }
-export const PAGO_TXT: Record<string, string> = { yape: 'Yape en línea', tarjeta: 'Tarjeta', yape_manual: 'Yape con constancia', plin_manual: 'Plin con constancia', efectivo: 'Efectivo' }
+export const MODO_TXT: Record<string, string> = { delivery: 'Delivery', recojo: 'Recojo', en_casa: 'Comer en casa de mamita' }
+export const PAGO_TXT: Record<string, string> = { yape: 'Yape en línea', tarjeta: 'Tarjeta', yape_manual: 'Yape con constancia', plin_manual: 'Yape/Plin a MAMAYS', efectivo: 'Efectivo' }
 export function frecuencia(n: number) { return n >= 10 ? 'Fiel (10+ pedidos)' : n >= 4 ? 'Frecuente (4–9)' : n >= 2 ? 'Ocasional (2–3)' : 'Nuevo (1 pedido)' }
 const SEGMENTOS_FREC = ['Fiel (10+ pedidos)', 'Frecuente (4–9)', 'Ocasional (2–3)', 'Nuevo (1 pedido)']
 
@@ -41,14 +47,16 @@ export function analizar(datos: AdminDatos, desdeMs: number, hastaMs: number) {
   const sum = (xs: AdminPedido[], f: (o: AdminPedido) => number) => r2(xs.reduce((a, o) => a + f(o), 0))
 
   const ventasPlatos = sum(ent, (o) => o.subtotal)
-  const delivery = sum(ent, (o) => o.delivery_cost)
+  // v7.0: el delivery de los aliados se paga directo al aliado: no pasa por MAMAYS ni es de la mamita
+  const delivery = sum(ent, (o) => (deliveryAparte(o) ? 0 : o.delivery_cost))
+  const deliveryAliados = sum(ent, (o) => (deliveryAparte(o) ? o.delivery_cost : 0))
   const cobrado = sum(ent, (o) => o.total)
   const descuentos = sum(ent, (o) => o.discount)
   const comision = sum(ent, (o) => o.comision)
   const kpis = {
     pedidos: ent.length, enCurso, perdidos: perdidos.length,
     tasaPerdidos: todos.length ? perdidos.length / todos.length : 0,
-    ventasPlatos, delivery, cobrado, descuentos, comision,
+    ventasPlatos, delivery, deliveryAliados, cobrado, descuentos, comision,
     neto: r2(comision - descuentos), paraMamitas: r2(ventasPlatos - comision + delivery),
     ticket: ent.length ? r2(cobrado / ent.length) : 0,
     comensalesActivos: new Set(ent.map((o) => o.comensal_id)).size,
@@ -147,7 +155,7 @@ export function analizar(datos: AdminDatos, desdeMs: number, hastaMs: number) {
     const f = mm.get(o.mamita_id) ?? { id: o.mamita_id, nombre: o.mamita_name, pedidos: 0, ventas: 0, comision: 0, paraElla: 0, rating: null, cancelados: 0, ratings: [] }
     if (o.status === 'entregado') {
       f.pedidos++; f.ventas = r2(f.ventas + o.subtotal); f.comision = r2(f.comision + o.comision)
-      f.paraElla = r2(f.paraElla + o.subtotal - o.comision + o.delivery_cost)
+      f.paraElla = r2(f.paraElla + o.subtotal - o.comision + (deliveryAparte(o) ? 0 : o.delivery_cost))
       if (o.rating) f.ratings.push(o.rating)
     } else if (['cancelado', 'rechazado', 'expirado'].includes(o.status)) f.cancelados++
     mm.set(o.mamita_id, f)

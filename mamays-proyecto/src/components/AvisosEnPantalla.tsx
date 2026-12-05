@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth, useNotifications } from '../context/AppContext'
 import { NotiCelular } from '../context/Cierre'
 import { notificarSistema } from '../lib/notificaciones'
+import { vibrar } from '../lib/vozVibracion'
 import type { AppNotification } from '../lib/types'
 import { COLOR_ETAPA, IconoEtapa, etapaDeAviso } from './Etapas'
 
@@ -40,6 +41,8 @@ export function AvisosEnPantalla() {
     items.forEach((n) => vistos.current!.add(n.id))
     if (!nuevos.length) return
     nuevos.forEach((n) => { marcarMostrado(n.id); notificarSistema({ id: n.id, title: tituloLimpio(n.title), body: n.body }) })
+    // v7.0: avisos importantes del reparto vibran (repartidor: pedido listo; comensal/mamá: salió, entregado)
+    if (nuevos.some((n) => ['pedido_listo', 'pedido_preparandose', 'estado_en_camino', 'repartidor_recogio', 'estado_entregado', 'repartidor_entrego', 'estado_listo'].includes(n.kind ?? ''))) vibrar([220, 100, 220])
     setCola([nuevos[0]]) // el aviso más nuevo aparece al instante (reemplaza al anterior)
   }, [items, cargado, profile])
   const cerrar = useCallback(() => setCola((c) => c.slice(1)), [])
@@ -47,7 +50,10 @@ export function AvisosEnPantalla() {
   useEffect(() => { if (n) marcarMostrado(n.id) }, [n])
   if (!n) return null
   const e = etapaDeAviso(n)
-  const abrir = () => { if (n.order_id) nav(profile?.role === 'mamita' ? `/mamita/pedidos?o=${n.order_id}` : `/comensal/pedidos/${n.order_id}`) }
+  const abrir = () => {
+    if (!n.order_id) return
+    nav(profile?.role === 'mamita' ? `/mamita/pedidos?o=${n.order_id}` : profile?.role === 'repartidor' ? '/repartidor' : profile?.role === 'admin' ? '/admin?s=delivery' : `/comensal/pedidos/${n.order_id}`)
+  }
   return <NotiCelular key={n.id} testid="noti-pedido" titulo={tituloLimpio(n.title)} texto={n.body} onClose={cerrar} onOpen={abrir}
     icono={<IconoEtapa tipo={e} size={46} />} fondo={COLOR_ETAPA[e]} />
 }

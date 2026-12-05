@@ -5,6 +5,7 @@ import { STATUS_BADGE, STATUS_LABEL, avisoSalida, statusLabel, timelineSteps } f
 import { hora, soles } from '../lib/format'
 import { api } from '../data'
 import { DishPhoto } from './ui'
+import { deliveryDirecto } from './PagoDelivery'
 import { COLOR_ETAPA, IconoEtapa, type Etapa } from './Etapas'
 
 const BADGE_TONE: Partial<Record<OrderStatus, string>> = {
@@ -45,7 +46,7 @@ export function OrderTimeline({ order }: { order: Order }) {
         const esActual = i === actual
         return (
           <li key={p.key} className="relative flex gap-3.5 pb-4 last:pb-0" data-testid={`paso-${p.key}`} data-estado={done ? 'hecho' : esActual ? 'actual' : 'pendiente'}>
-            {i < pasos.length - 1 && <span className={`absolute left-[27px] top-[56px] h-[calc(100%-52px)] w-1 rounded-full ${done && pasos[i + 1].at ? 'bg-gradient-to-b from-ok to-[#3CC47E]' : 'bg-[repeating-linear-gradient(to_bottom,#EFDCDC_0_6px,transparent_6px_10px)]'}`} />}
+            {i < pasos.length - 1 && <span className={`absolute left-[27px] top-[56px] h-[calc(100%-52px)] w-1 rounded-full ${done && pasos[i + 1].at ? 'bg-gradient-to-b from-ok to-[#3CC47E]' : 'bg-[repeating-linear-gradient(to_bottom,#EAEAEA_0_6px,transparent_6px_10px)]'}`} />}
             <span className={`relative z-10 grid h-14 w-14 shrink-0 place-items-center rounded-[18px] ${esActual ? 'etapa-actual ring-2 ring-coral' : ''}`}
               style={{ background: done || esActual ? COLOR_ETAPA[p.etapa] : '#F6F1EF' }}>
               <IconoEtapa tipo={p.etapa} size={42} anim={done || esActual} gris={!done && !esActual} />
@@ -87,7 +88,7 @@ export function AvisoSalida({ o, compacto = false }: { o: Order; compacto?: bool
   )
 }
 
-export function OrderTotals({ o }: { o: Order }) {
+export function OrderTotals({ o, etiquetaPlatos = 'Platos' }: { o: Order; etiquetaPlatos?: string }) {
   return (
     <>
     {o.discount > 0 && (
@@ -96,9 +97,9 @@ export function OrderTotals({ o }: { o: Order }) {
       </div>
     )}
     <div className="grid grid-cols-3 gap-2 text-center">
-      <div className="rounded-xl bg-crema p-2"><div className="text-[10px] text-gris">Platos</div><div className="text-sm font-bold">{soles(o.subtotal)}</div></div>
-      <div className="rounded-xl bg-crema p-2"><div className="text-[10px] text-gris">{o.mode === 'delivery' ? 'Delivery' : o.mode === 'en_casa' ? 'En el hogar' : 'Recojo'}</div><div className="text-sm font-bold">{soles(o.delivery_cost)}</div></div>
-      <div className="rounded-xl bg-guinda-50 p-2"><div className="text-[10px] text-gris">Total</div><div className="text-sm font-extrabold text-guinda">{soles(o.total)}</div></div>
+      <div className="rounded-xl bg-crema p-2"><div className="text-[10px] text-gris">{etiquetaPlatos}</div><div className="text-sm font-bold">{soles(o.subtotal)}</div></div>
+      <div className="rounded-xl bg-crema p-2"><div className="text-[10px] text-gris">{o.mode === 'delivery' ? (deliveryDirecto(o) ? 'Delivery (aparte)' : 'Delivery') : o.mode === 'en_casa' ? 'En casa de mamita' : 'Recojo'}</div><div className="text-sm font-bold">{soles(o.delivery_cost)}</div></div>
+      <div className="rounded-xl bg-guinda-50 p-2"><div className="text-[10px] text-gris">{deliveryDirecto(o) ? 'Pagado a MAMAYS' : 'Total'}</div><div className="text-sm font-extrabold text-guinda">{soles(o.total)}</div></div>
     </div>
     </>
   )
@@ -144,6 +145,30 @@ export function ReservaCountdown({ until, onExpire }: { until: string; onExpire?
     <div className={`flex items-center justify-between rounded-2xl px-4 py-3 ${s < 120 ? 'bg-[#fde8e8] text-[#a32020]' : 'bg-[#fff4ea] text-[#9a4b0f]'}`}>
       <span className="text-sm font-semibold">Tu porción está reservada</span>
       <span className="font-mono text-xl font-extrabold tabular-nums" aria-live="off">{mm}:{ss}</span>
+    </div>
+  )
+}
+
+/** v4.0 · «Tu pedido»: Confirmado → En cocina → En camino → Entregado (estado actual en coral) */
+export function PasosPedido({ o }: { o: Order }) {
+  if (['cancelado', 'rechazado', 'expirado'].includes(o.status)) return null
+  const camino = o.mode === 'delivery' ? 'En camino' : o.mode === 'en_casa' ? 'Listo en su mesa' : 'Listo para recoger'
+  const pasos = [['✅', 'Confirmado'], ['🍳', 'En cocina'], [o.mode === 'delivery' ? '🛵' : '🛍️', camino], ['🏠', 'Entregado']] as const
+  const idx = ({ reservado: -1, enviado: -1, aceptado: 0, preparando: 1, listo: 2, en_camino: 2, entregado: 3 } as Record<string, number>)[o.status] ?? -1
+  const mensaje = idx === -1 ? 'Esperando que la mamita confirme tu pedido…' : idx === 0 ? '¡La mamita aceptó tu pedido! ❤️' : idx === 1 ? 'Tu platito se está cocinando con cariño 🍲'
+    : idx === 2 ? (o.mode === 'delivery' ? 'Tu pedido está en camino ❤️' : '¡Tu pedido ya está listo! ❤️') : '¡Buen provecho! Gracias por confiar en MAMAYS ❤️'
+  return (
+    <div className="tarjeta p-4" data-testid="pasos-pedido">
+      <p className="text-center font-serif text-[17px] font-bold text-tinta">{mensaje}</p>
+      <ol className="mt-4 flex items-start">
+        {pasos.map(([e, l], i) => (
+          <li key={l} className="relative flex flex-1 flex-col items-center text-center" aria-current={i === idx ? 'step' : undefined}>
+            {i > 0 && <span className={`absolute right-1/2 top-[22px] h-1 w-full -translate-y-1/2 rounded-full ${i <= idx ? 'bg-guinda' : 'bg-guinda-50'}`} aria-hidden />}
+            <span className={`relative z-[1] grid h-11 w-11 place-items-center rounded-full text-[20px] ${i < idx ? 'bg-guinda text-white' : i === idx ? 'bg-guinda shadow-[0_0_0_6px_rgb(216_0_98/0.18)]' : 'bg-guinda-50 grayscale'}`} aria-hidden>{e}</span>
+            <span className={`mt-1.5 text-[11.5px] font-extrabold leading-tight ${i <= idx ? 'text-guinda' : 'text-gris'}`}>{l}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }

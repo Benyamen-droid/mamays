@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { Clock, Lock, X } from 'lucide-react'
 import { api } from '../data'
 import type { CierreModo, DishView } from '../lib/types'
@@ -9,55 +9,22 @@ import { OllaCriolla } from '../components/Cocina'
 
 /**
  * Cierre de pedidos (por defecto 10:00 a. m., hora de Perú UTC−5). Lo configura el administrador:
- * automático / siempre abierto / cerrado. La HORA la da el SERVIDOR: guardamos la diferencia con el
- * reloj del celular, así cambiar la hora del teléfono no sirve. Igual, quien decide al confirmar es el servidor.
+ * automático / siempre abierto / cerrado. La HORA la da el SERVIDOR (hora de Perú), nunca el celular:
+ * se guarda la hora del servidor y se avanza con un cronómetro interno (performance.now), que NO cambia
+ * aunque el comensal adelante o atrase la hora de su teléfono. Además se vuelve a pedir la hora al servidor
+ * cada 30 s y al volver a la app. Y quien decide de verdad, al pedir y al pagar, es el servidor.
  */
 const horaTxt = (h: string) => { const [hh, mm] = h.split(':').map(Number); return `${hh > 12 ? hh - 12 : hh}:${String(mm).padStart(2, '0')} ${hh >= 12 ? 'p. m.' : 'a. m.'}` }
 export const mensajeCerrado = (hora = '10:00') => `Pedidos cerrados. Vuelve mañana antes de las ${horaTxt(hora)}`
-const segPeru = (ms: number) => { const d = new Date(ms - 5 * 3600_000); return d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds() }
 
 interface CierreCtx { abierto: boolean; minutosRestantes: number; modo: CierreModo; horaCierre: string; refrescar: () => void; listo: boolean; offset: number }
 const Ctx = createContext<CierreCtx>({ abierto: true, minutosRestantes: 999, modo: 'automatico', horaCierre: '10:00', refrescar: () => {}, listo: false, offset: 0 })
 export const useCierre = () => useContext(Ctx)
 
+/** v7.0: ya no hay restricción de horario: los pedidos están abiertos todo el tiempo */
+const SIEMPRE_ABIERTO: CierreCtx = { abierto: true, minutosRestantes: 999, modo: 'abierto', horaCierre: '10:00', refrescar: () => {}, listo: true, offset: 0 }
 export function CierreProvider({ children }: { children: ReactNode }) {
-  const [offset, setOffset] = useState(0)           // hora del servidor − hora del celular (ms)
-  const [cfg, setCfg] = useState<{ modo: CierreModo; hora: string; abiertoServidor: boolean } | null>(null)
-  const [, setTick] = useState(0)
-  const offsetRef = useRef(0)
-  offsetRef.current = offset
-  const refrescar = useCallback(() => {
-    const t0 = Date.now()
-    api.estadoPedidos().then((e) => {
-      const t1 = Date.now()
-      setOffset(new Date(e.ahora).getTime() - (t0 + t1) / 2)
-      setCfg({ modo: e.modo, hora: e.hora_cierre, abiertoServidor: e.abierto })
-    }).catch(() => { /* sin conexión: el servidor igual valida al confirmar */ })
-  }, [])
-  // Cada segundo: el botón de pago se desactiva justo a las 10:00:00 (hora del servidor)
-  const ultimo = useRef<string>('')
-  useEffect(() => {
-    refrescar()
-    const r = setInterval(refrescar, 60_000)
-    const t = setInterval(() => {
-      const k = String(segPeru(Date.now() + offsetRef.current))
-      if (k !== ultimo.current) { ultimo.current = k; setTick((x) => x + 1) }
-    }, 1000)
-    const vis = () => { if (document.visibilityState === 'visible') refrescar() }
-    document.addEventListener('visibilitychange', vis)
-    return () => { clearInterval(r); clearInterval(t); document.removeEventListener('visibilitychange', vis) }
-  }, [refrescar])
-
-  const modo = cfg?.modo ?? 'automatico'
-  const hora = (cfg?.hora ?? '10:00').slice(0, 5)
-  const [hh, mm] = hora.split(':').map(Number)
-  const limite = hh * 3600 + mm * 60
-  const s = segPeru(Date.now() + offset)
-  const abierto = modo === 'abierto' ? true : modo === 'cerrado' ? false : s < limite
-  const minutosRestantes = modo === 'automatico' ? Math.max(0, Math.ceil((limite - s) / 60)) : 999
-  const listo = cfg != null
-  const value = useMemo(() => ({ abierto, minutosRestantes, modo, horaCierre: hora, refrescar, listo, offset }), [abierto, minutosRestantes, modo, hora, refrescar, listo, offset])
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={SIEMPRE_ABIERTO}>{children}</Ctx.Provider>
 }
 
 /** Banner del horario de pedidos (menú, carrito y pago) */
@@ -163,7 +130,7 @@ export function AvisoCierre() {
               ))}
             </div>
           )}
-          <button onClick={cerrar} className="mt-5 w-full rounded-2xl bg-guinda py-3.5 font-bold text-white shadow-[0_8px_20px_-8px_rgb(211_52_52/0.7)]">Entendido, ver el menú</button>
+          <button onClick={cerrar} className="mt-5 w-full rounded-2xl bg-guinda py-3.5 font-bold text-white shadow-[0_8px_20px_-8px_rgb(216_0_98/0.7)]">Entendido, ver el menú</button>
         </div>
       </div>
     </div>

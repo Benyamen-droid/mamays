@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
+import { capaBase } from '../lib/mapaBase'
 import 'leaflet/dist/leaflet.css'
 import type { DishView, MamitaPublic } from '../lib/types'
 import { PUNO_CENTER, ZONA_COORDS } from '../lib/constants'
@@ -34,7 +35,7 @@ function iconoOlla(mm: MamitaPublic) {
 
 /** Marcador de plato: un platito con la foto del plato, cubiertos y el precio; los favoritos llevan corazón */
 function iconoPlato(d: DishView, fav: boolean) {
-  const color = fav ? '#D33434' : d.rating != null ? nivel(d.rating).color : '#4A3238'
+  const color = fav ? '#D80062' : d.rating != null ? nivel(d.rating).color : '#4A3238'
   const root = document.createElement('div'); root.className = 'mk-cuerpo'; root.style.setProperty('--c', color)
   const aro = document.createElement('div'); aro.className = 'mk-plato-aro'
   const img = document.createElement('img'); img.alt = ''; img.referrerPolicy = 'no-referrer'
@@ -71,8 +72,8 @@ export function MapView({ mamitas, dishes = [], favs = [], onSelect, onSelectDis
 
   useEffect(() => {
     if (!el.current || map.current) return
-    map.current = L.map(el.current, { zoomControl: true, attributionControl: true }).setView(PUNO_CENTER, 14)
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map.current)
+    map.current = L.map(el.current, { zoomControl: true, attributionControl: true, zoomAnimation: false, markerZoomAnimation: false }).setView(PUNO_CENTER, 14)
+    capaBase(map.current, { maxZoom: 18 })
     return () => { map.current?.remove(); map.current = null }
   }, [])
 
@@ -95,7 +96,7 @@ export function MapView({ mamitas, dishes = [], favs = [], onSelect, onSelectDis
         r.textContent = mm.rating != null ? `${mm.rating.toFixed(1).replace('.', ',')} ollitas · nivel ${nivel(mm.rating).texto.toLowerCase()}` : 'Nueva · sin ollitas aún'
         const btn = document.createElement('button')
         btn.textContent = 'Abrir en Google Maps'
-        btn.style.cssText = 'margin-top:6px;background:#D33434;color:#fff;border:0;border-radius:999px;padding:6px 10px;font-weight:700;font-size:12px'
+        btn.style.cssText = 'margin-top:6px;background:#D80062;color:#fff;border:0;border-radius:999px;padding:6px 10px;font-weight:700;font-size:12px'
         btn.onclick = () => openMapsSearch({ lat: pos[0], lng: pos[1] })
         box.append(b, z, r, btn)
         L.marker(pos, { icon: iconoOlla(mm), title: mm.full_name, alt: `Cocina de ${mm.full_name}` }).addTo(layer).bindPopup(box).on('click', () => onSelect?.(mm.id))
@@ -116,7 +117,7 @@ export function MapView({ mamitas, dishes = [], favs = [], onSelect, onSelectDis
         const z = document.createElement('div'); z.textContent = `${soles(d.price)} · de ${d.mamita_name}${d.available === 0 ? ' · agotado' : ''}`
         const btn = document.createElement('button')
         btn.textContent = 'Ver plato'
-        btn.style.cssText = 'margin-top:6px;background:#D33434;color:#fff;border:0;border-radius:999px;padding:6px 12px;font-weight:700;font-size:12px'
+        btn.style.cssText = 'margin-top:6px;background:#D80062;color:#fff;border:0;border-radius:999px;padding:6px 12px;font-weight:700;font-size:12px'
         btn.onclick = () => onSelectDish?.(d.id)
         box.append(b, z, btn)
         L.marker(pos, { icon: iconoPlato(d, fav), title: d.name, alt: d.name, zIndexOffset: fav ? 500 : 0 }).addTo(layer).bindPopup(box)

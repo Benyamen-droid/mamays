@@ -49,7 +49,7 @@ export async function programarAvisosCierre({ modo, hora, offset }: { modo: Cier
         [cierre, '🔒 Pedidos cerrados por hoy', `Vuelve mañana antes de las ${horaBonita(hora)}. Igual puedes mirar el menú 🍽️`],
       ]
       avisos.forEach(([t, title, body], j) => {
-        if (t > ahora + 5000) lista.push({ id: IDS[k * 2 + j], title, body, channelId: CANAL, smallIcon: 'ic_stat_mamays', iconColor: '#FE504F', schedule: { at: new Date(t - offset), allowWhileIdle: true } })
+        if (t > ahora + 5000) lista.push({ id: IDS[k * 2 + j], title, body, channelId: CANAL, smallIcon: 'ic_stat_mamays', iconColor: '#E8137A', schedule: { at: new Date(t - offset), allowWhileIdle: true } })
       })
     }
     if (lista.length) await LocalNotifications.schedule({ notifications: lista })
@@ -62,7 +62,7 @@ export async function avisarCerradoAhora(hora: string, offset: number) {
   try { if (localStorage.getItem('mamays-noti-cerrado') === dia) return } catch { /* */ }
   if (!(await preparar())) return
   try {
-    await LocalNotifications.schedule({ notifications: [{ id: ID_AHORA, title: '🔒 Pedidos cerrados', body: `Pedidos cerrados. Vuelve mañana antes de las ${horaBonita(hora)} 🍲`, channelId: CANAL, smallIcon: 'ic_stat_mamays', iconColor: '#FE504F', schedule: { at: new Date(Date.now() + 800) } }] })
+    await LocalNotifications.schedule({ notifications: [{ id: ID_AHORA, title: '🔒 Pedidos cerrados', body: `Pedidos cerrados. Vuelve mañana antes de las ${horaBonita(hora)} 🍲`, channelId: CANAL, smallIcon: 'ic_stat_mamays', iconColor: '#E8137A', schedule: { at: new Date(Date.now() + 800) } }] })
     try { localStorage.setItem('mamays-noti-cerrado', dia) } catch { /* */ }
   } catch { /* */ }
 }
@@ -72,6 +72,42 @@ export async function notificarSistema(n: { id: string; title: string; body: str
   if (!(await preparar())) return
   let h = 0; for (const c of n.id) h = (h * 31 + c.charCodeAt(0)) | 0
   try {
-    await LocalNotifications.schedule({ notifications: [{ id: 3000 + (Math.abs(h) % 90000), title: n.title, body: n.body, channelId: CANAL, smallIcon: 'ic_stat_mamays', iconColor: '#FE504F', schedule: { at: new Date(Date.now() + 300) } }] })
+    await LocalNotifications.schedule({ notifications: [{ id: 3000 + (Math.abs(h) % 90000), title: n.title, body: n.body, channelId: CANAL, smallIcon: 'ic_stat_mamays', iconColor: '#E8137A', schedule: { at: new Date(Date.now() + 300) } }] })
   } catch { /* */ }
+}
+
+/** v7.0 · Aviso diario a las 11:30 a. m. (hora de Perú) para que la mamita o el supervisor revisen los pedidos (APK) */
+const IDS_1130 = Array.from({ length: 7 }, (_, i) => 2100 + i)
+/** Canal propio para la alerta de las 11:30: suena y vibra fuerte (patrón largo) aunque el celular esté bloqueado */
+const CANAL_1130 = 'revisar-pedidos'
+export async function programarAlertaRevision(rol: 'mamita' | 'admin' | 'comensal') {
+  if (!(await preparar())) return
+  try {
+    await LocalNotifications.createChannel({ id: CANAL_1130, name: 'Revisar pedidos (11:30 a. m.)', description: 'Aviso diario para revisar tus pedidos', importance: 5, visibility: 1, vibration: true, lights: true, lightColor: '#E8137A' }).catch(() => {})
+    await LocalNotifications.cancel({ notifications: IDS_1130.map((id) => ({ id })) })
+    const ahora = Date.now()
+    const lima = new Date(ahora - 5 * HORA)
+    const lista: LocalNotificationSchema[] = []
+    for (let k = 0; k < 7; k++) {
+      const t = Date.UTC(lima.getUTCFullYear(), lima.getUTCMonth(), lima.getUTCDate() + k, 11 + 5, 30) // 11:30 Lima = 16:30 UTC
+      if (t > ahora + 5000) lista.push({
+        id: IDS_1130[k], channelId: CANAL_1130, smallIcon: 'ic_stat_mamays', iconColor: '#E8137A', schedule: { at: new Date(t), allowWhileIdle: true },
+        title: '⏰ Son las 11:30 a. m. · ¡Revisa tus pedidos!',
+        body: rol === 'mamita' ? 'Mira los pedidos nuevos, acéptalos y prepara tus platitos a tiempo 🍲' : rol === 'comensal' ? 'Mira cómo va tu almuerzo o pide tu platito casero de hoy 🍲' : 'Revisa los pedidos del día y los pagos por verificar.',
+        extra: { ruta: rol === 'mamita' ? '/mamita/pedidos' : rol === 'comensal' ? '/comensal/pedidos' : '/admin?s=pedidos', alerta1130: true },
+      })
+    }
+    if (lista.length) await LocalNotifications.schedule({ notifications: lista })
+  } catch { /* sin permiso: queda el aviso dentro de la app */ }
+}
+
+/** Al tocar una notificación que trae una ruta (por ejemplo la de las 11:30), abre esa pantalla de la app */
+let escuchando = false
+export function escucharToquesNotificacion() {
+  if (escuchando || !nativo()) return
+  escuchando = true
+  LocalNotifications.addListener('localNotificationActionPerformed', (e) => {
+    const ruta = (e.notification?.extra as { ruta?: string } | undefined)?.ruta
+    if (ruta) location.hash = '#' + ruta
+  }).catch(() => { escuchando = false })
 }

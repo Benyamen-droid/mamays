@@ -138,29 +138,62 @@ export function nivel(v: number): Nivel {
   return { color: '#C62828', texto: 'Bajo' }
 }
 const VACIO = '#E6D9D5'
-const OLLA_D = 'M4 9.5h16l-.9 5.6C18.5 18.6 15.6 20.5 12 20.5s-6.5-1.9-7.1-5.4L4 9.5Zm-1.6-.2c0-.7.6-1.3 1.3-1.3h16.6c.7 0 1.3.6 1.3 1.3 0 .5-.4.9-.9.9H3.3c-.5 0-.9-.4-.9-.9ZM2.2 11.4c-1.6.1-1.8 2.6-.2 2.9l1.3.2-.3-1.6-.3-1.5Zm19.6 0c1.6.1 1.8 2.6.2 2.9l-1.3.2.3-1.6.3-1.5ZM9 3.2c.8.9-.6 1.9.2 2.9M12 2.5c.9 1-.6 2.1.2 3.2M15 3.2c.8.9-.6 1.9.2 2.9'
-const TENEDOR_D = 'M5.5 1.5h2.2v6.6h1.6V1.5h2.2v6.6h1.6V1.5h2.2v6.6h1.6V1.5h2.2v7.6c0 2.6-2.1 4.4-4.6 4.8l.5 7.3a1.9 1.9 0 0 1-3.8 0l.5-7.3C7.6 13.5 5.5 11.7 5.5 9.1Z'
 
-function Icono({ tipo, frac, color, size }: { tipo: 'olla' | 'tenedor'; frac: number; color: string; size: number }) {
-  const gid = useId().replace(/:/g, '')
+/** Íconos de calificación con aspecto real: olla de barro (mamita) y tenedor de metal (plato).
+ *  La parte «llena» va a todo color; el resto queda en gris tenue (sirve para 4,5 · 3,7…). */
+function Dibujo({ tipo, id }: { tipo: 'olla' | 'tenedor'; id: string }) {
+  if (tipo === 'olla') return (
+    <g>
+      <defs>
+        <linearGradient id={`${id}c`} x1="0" x2="1"><stop offset="0" stopColor="#8A3A1A" /><stop offset=".28" stopColor="#D9773F" /><stop offset=".55" stopColor="#C2602F" /><stop offset="1" stopColor="#7A3216" /></linearGradient>
+        <linearGradient id={`${id}t`} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#A9512A" /><stop offset="1" stopColor="#6B2A12" /></linearGradient>
+      </defs>
+      <g stroke="#B9B9B9" strokeWidth=".9" strokeLinecap="round" fill="none" opacity=".8">
+        <path d="M9.4 5.6c-.9-.9.9-1.6 0-2.6" /><path d="M12 5.2c-.9-.9.9-1.6 0-2.6" /><path d="M14.6 5.6c-.9-.9.9-1.6 0-2.6" />
+      </g>
+      <rect x="10.7" y="6" width="2.6" height="1.8" rx=".9" fill="#5E240E" />
+      <ellipse cx="12" cy="8.9" rx="7.6" ry="1.9" fill={`url(#${id}t)`} />
+      <path d="M3.6 9.9h16.8c0 6.4-3.6 10.4-8.4 10.4S3.6 16.3 3.6 9.9Z" fill={`url(#${id}c)`} />
+      <path d="M3.6 9.9h16.8c0 .8-.06 1.5-.17 2.2H3.77c-.11-.7-.17-1.4-.17-2.2Z" fill="#7A3216" opacity=".55" />
+      <path d="M3.9 11.2c-2.1 0-2.1 3.3.3 3.3M20.1 11.2c2.1 0 2.1 3.3-.3 3.3" stroke="#6B2A12" strokeWidth="1.4" fill="none" strokeLinecap="round" />
+      <path d="M5.4 14.2q6.6 2.6 13.2 0" stroke="#F1D3A8" strokeWidth=".8" fill="none" opacity=".85" />
+      <ellipse cx="7.6" cy="14.6" rx="1" ry="2.6" fill="#fff" opacity=".28" transform="rotate(-12 7.6 14.6)" />
+    </g>
+  )
+  return (
+    <g transform="rotate(-22 12 12)">
+      <defs>
+        <linearGradient id={`${id}m`} x1="0" x2="1"><stop offset="0" stopColor="#4F5963" /><stop offset=".35" stopColor="#D5DBE2" /><stop offset=".62" stopColor="#8B95A1" /><stop offset="1" stopColor="#46505A" /></linearGradient>
+      </defs>
+      {[8.2, 10.3, 12.4, 14.5].map((x) => <rect key={x} x={x} y="1.8" width="1.3" height="7.4" rx=".65" fill={`url(#${id}m)`} stroke="#3E4750" strokeWidth=".3" />)}
+      <path d="M8 8.4h7.8v1.3c0 2.3-1.4 3.4-2.6 3.7v7.3a1.2 1.2 0 0 1-2.4 0v-7.3C9.6 13.1 8 12 8 9.7Z" fill={`url(#${id}m)`} stroke="#3E4750" strokeWidth=".35" />
+      <path d="M11.5 14.2v6" stroke="#fff" strokeWidth=".45" strokeLinecap="round" opacity=".75" />
+    </g>
+  )
+}
+export function Icono({ tipo, frac, size }: { tipo: 'olla' | 'tenedor'; frac: number; color?: string; size: number }) {
+  const id = useId().replace(/:/g, '')
   const f = Math.max(0, Math.min(1, frac))
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="shrink-0">
-      <defs><linearGradient id={gid} x1="0" x2="1" y1="0" y2="0"><stop offset={f} stopColor={color} /><stop offset={f} stopColor={VACIO} /></linearGradient></defs>
-      {tipo === 'olla'
-        ? <path d={OLLA_D} fill={`url(#${gid})`} stroke={`url(#${gid})`} strokeWidth=".9" strokeLinecap="round" fillRule="evenodd" />
-        : <path d={TENEDOR_D} fill={`url(#${gid})`} transform="rotate(-10 12 12)" />}
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="shrink-0" style={{ filter: 'drop-shadow(0 1px .6px rgb(0 0 0 / .18))' }}>
+      <defs>
+        <clipPath id={`${id}l`}><rect x="0" y="0" width={24 * f} height="24" /></clipPath>
+        <clipPath id={`${id}v`}><rect x={24 * f} y="0" width={24 * (1 - f)} height="24" /></clipPath>
+        <filter id={`${id}g`}><feColorMatrix type="saturate" values="0" /></filter>
+      </defs>
+      {f > 0 && <g clipPath={`url(#${id}l)`}><Dibujo tipo={tipo} id={`${id}a`} /></g>}
+      {f < 1 && <g clipPath={`url(#${id}v)`} filter={`url(#${id}g)`} opacity=".28"><Dibujo tipo={tipo} id={`${id}b`} /></g>}
     </svg>
   )
 }
 
-function Puntaje({ tipo, value, count, size = 15, etiqueta = false, className = '' }: { tipo: 'olla' | 'tenedor'; value: number | null | undefined; count?: number; size?: number; etiqueta?: boolean; className?: string }) {
+function Puntaje({ tipo, value, count, size = 15, etiqueta = false, compacto = false, className = '' }: { tipo: 'olla' | 'tenedor'; value: number | null | undefined; count?: number; size?: number; etiqueta?: boolean; /** un solo ícono + número (tarjetas) */ compacto?: boolean; className?: string }) {
   const nombre = tipo === 'olla' ? 'ollitas' : 'tenedores'
-  if (value == null || !Number.isFinite(value)) return <span className={`text-[12px] text-gris ${className}`}>Nuevo · sin {nombre} aún</span>
+  if (value == null || !Number.isFinite(value)) return <span className={`text-[12px] text-gris ${className}`}>{compacto ? 'Nuevo' : `Nuevo · sin ${nombre} aún`}</span>
   const n = nivel(value)
   return (
     <span className={`inline-flex items-center gap-1 ${className}`} aria-label={`${value.toFixed(1).replace('.', ',')} de 5 ${nombre}, nivel ${n.texto.toLowerCase()}${count != null ? `, ${count} calificaciones` : ''}`} data-testid={`puntaje-${tipo}`}>
-      <span className="inline-flex items-center gap-[1px]">{[0, 1, 2, 3, 4].map((i) => <Icono key={i} tipo={tipo} frac={value - i} color={n.color} size={size} />)}</span>
+      <span className="inline-flex items-center gap-[1px]">{(compacto ? [0] : [0, 1, 2, 3, 4]).map((i) => <Icono key={i} tipo={tipo} frac={compacto ? 1 : value - i} color={n.color} size={size} />)}</span>
       <b className="text-[12.5px]" style={{ color: n.color }}>{value.toFixed(1).replace('.', ',')}</b>
       {etiqueta && <span className="rounded-full px-1.5 py-px text-[10px] font-extrabold text-white" style={{ background: n.color }}>{n.texto}</span>}
       {count != null && <span className="text-[11.5px] text-gris">({count})</span>}
@@ -224,3 +257,23 @@ export function Hirviendo({ texto = 'Cocinando…' }: { texto?: string }) {
 
 /** Separador tipo mantel a cuadros */
 export const Mantel = ({ className = '' }: { className?: string }) => <div className={`mantel h-2 w-full ${className}`} aria-hidden />
+
+/** El platito servido sobre una mesita de madera: plato redondo, mantelito y cubiertos */
+export function PlatoMesa({ src, alt, className = '', plato = 72 }: { src?: string; alt: string; className?: string; /** tamaño del plato en % del ancho */ plato?: number }) {
+  return (
+    <div className={`mesita relative overflow-hidden ${className}`} data-testid="plato-mesa">
+      <div className="mesita-mantel" aria-hidden />
+      <svg viewBox="0 0 20 80" className="absolute left-[3%] top-1/2 h-[62%] -translate-y-1/2" aria-hidden>
+        <g fill="#E3E7EC" stroke="#9AA3AD" strokeWidth=".6"><rect x="5" y="2" width="1.6" height="18" rx=".8" /><rect x="9.2" y="2" width="1.6" height="18" rx=".8" /><rect x="13.4" y="2" width="1.6" height="18" rx=".8" /><path d="M4.6 18h11v3c0 4-2.5 6-4 6.6V76a1.5 1.5 0 0 1-3 0V27.6C7 27 4.6 25 4.6 21Z" /></g>
+      </svg>
+      <svg viewBox="0 0 20 80" className="absolute right-[3%] top-1/2 h-[62%] -translate-y-1/2" aria-hidden>
+        <g fill="#E3E7EC" stroke="#9AA3AD" strokeWidth=".6"><path d="M8 3c5 2 7 12 7 26v6H8Z" /><rect x="7.6" y="35" width="3.2" height="42" rx="1.6" fill="#8A5A3B" stroke="#6B4129" /></g>
+      </svg>
+      <div className="absolute left-1/2 top-1/2 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-full bg-white p-[3.5%] shadow-[0_14px_26px_-10px_rgb(60_30_10/0.65)]" style={{ width: `${plato}%`, maxHeight: '92%' }}>
+        <div className="h-full w-full overflow-hidden rounded-full ring-1 ring-black/5">
+          {src ? <img src={src} alt={alt} className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center bg-crema-200 text-[40px]" aria-label={alt}>🍲</div>}
+        </div>
+      </div>
+    </div>
+  )
+}
