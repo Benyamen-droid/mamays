@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host",
     "android:prepare": "npm run build && node scripts/android-prepare.mjs",
+    "ios:prepare": "npm run build && node scripts/ios-prepare.mjs",
     "android:open": "npx cap open android",
     "build:nube": "vite build -c vite.nube.config.ts",
     "build:demo": "vite build --config vite.demo.config.ts",
@@ -17,6 +18,7 @@
   "dependencies": {
     "@capacitor-community/text-to-speech": "^6.1.0",
     "@capacitor/android": "^7.6.11",
+    "@capacitor/app-launcher": "^7.0.4",
     "@capacitor/core": "^7.6.11",
     "@capacitor/geolocation": "^7.1.8",
     "@capacitor/haptics": "^7.0.5",
@@ -27,6 +29,7 @@
     "@fontsource/playfair-display": "^5.3.0",
     "@fontsource/poppins": "^5.3.0",
     "@supabase/supabase-js": "^2.119.2",
+    "capacitor-native-settings": "^7.0.2",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.80.0",
     "react": "^19.3.1",
@@ -36,6 +39,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^7.6.11",
+    "@capacitor/ios": "^7.6.11",
     "@tailwindcss/vite": "^4.3.5",
     "@types/leaflet": "^1.9.23",
     "@types/react": "^19.3.3",

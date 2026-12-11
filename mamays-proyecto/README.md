@@ -123,6 +123,67 @@ Para cambiar Supabase sin recompilar, edita `config.js` dentro de la carpeta pub
 
 ---
 
+## Novedades 7.6 / 7.5
+
+- **Página web horizontal (PC):** menú fijo a la izquierda, barra superior con el nombre de la sección y contenido a lo ancho (platitos en 3–4 columnas, listas en 2 columnas, detalle del platito con la foto fija). En el celular se ve igual que antes.
+- **Contraseñas:** botón «Usar una contraseña sugerida» (ej. «Olla-Rica-4827») y criterios en vivo: 8 o más caracteres, una mayúscula, una minúscula y un número (registro de comensal, mamita y repartidor, y al recuperar la contraseña).
+- **Guardar la contraseña en el navegador:** campos con `autocomplete="username"` / `current-password` / `new-password` y `navigator.credentials.store` al ingresar o crear la cuenta, para que Chrome / Google ofrezca «¿Guardar la contraseña?».
+- **Registro de la mamita:** casilla obligatoria «Acepto el tratamiento de mis datos para usar MAMAYS».
+- **Perfil de la mamita:** «Mi presentación» y «Agrega tu video» en una sola tarjeta.
+- **Mapas en PC:** más altos (ruta en vivo, zonas, navegación del repartidor).
+
+## Novedades 7.3
+
+- **Pagos recibidos (repartidor):** en «Mi cuenta», cada constancia de pago del delivery que manda un comensal llega sola, **agrupada por fecha** (Hoy / 7 días / 30 días), con quién pagó, monto, código, hora y la captura. Función `repartidor_pagos(p_dias)`.
+- **Ruta en vivo para el comensal:** al marcar «Recogí», al comensal se le abre sola la pantalla de su pedido con el mapa **EN VIVO**: por dónde ya pasó el repartidor (fucsia, con su GPS real guardado en `orders.recorrido`) y lo que le falta **por las calles** (azul). «Recorrido» y «Faltan» salen del GPS y de la ruta real.
+- **Mapas más reales:** vista **Satélite** (foto + calles + nombres) por defecto en todos los mapas, con el botón «Calles / Satélite». El mapa de zonas tiene la etiqueta y el precio de cada tramo.
+- **Waze y Google Maps automáticos:** en el APK se abre la app de Waze / Google Maps ya navegando; se recuerda la que eligió el repartidor y se abre sola al **tomar** (hacia la cocina) y al **recoger** (hacia el comensal).
+- **Ubicación:** si MAMAYS no tiene permiso o el GPS está apagado, un botón lleva **directo a los ajustes del celular** (plugin `capacitor-native-settings`). Abierta como archivo (content://) se explica que hay que abrirla desde el enlace https o el APK.
+- **Inicio más limpio:** se quitaron el anuncio «Menú del día · Hoy se come rico», el banner de ejemplo, los anuncios de «Feliz Navidad» y «Pide otra vez»; «Ver platitos» va antes del buscador.
+- SQL: `supabase/mamays-v7.3.sql`.
+
+## Novedades 7.2 · Resultados de la prueba real (Sprint 6)
+
+- **Alerta de las 11:30 a. m.:** aparece **solo** entre las 11:30:00 y las 11:31:59 (hora de Perú), **solo** a mamitas y comensales (nunca a la administradora ni a los repartidores). La voz la lee sola y el celular vibra. A la mamita le pregunta: «🟢 Seguir recibiendo pedidos» / «🔴 Cerrar mis pedidos de hoy». Ya no hay botón para enviarla a otra hora.
+- **La mamita cierra sus pedidos de hoy** desde su inicio (o desde la alerta). Sus platitos se ven «CERRADO HOY» y no entran pedidos; al día siguiente se abren solos.
+- **Pedido sin actualizar por el repartidor:** «Ya me entregaron el pedido» (comensal) lo cierra como «Entregado»; la administradora también puede marcarlo desde el detalle del pedido. Si después el repartidor toca «Entregué», solo se guarda su ubicación.
+- **Generar confianza:** video de presentación de la mamita (enlace de YouTube, TikTok o Facebook) y «💛 Testimonios» (calificaciones aprobadas de 4 o 5 ollitas) en su perfil.
+- **Demo del repartidor:** en la demo, DeliBoy (994323818 / deliboy994) y Nodo (924666206 / nodo924) encuentran pedidos de ejemplo, pueden crear más y **simular el recorrido** en el mapa.
+- Base de datos: `supabase/mamays-v7.2.sql`.
+
+## Novedades 7.1 · Reclamos de comensales
+
+- **Comensal → Mis pedidos:** debajo de cada pedido ✅ Entregado aparece «⚠️ Reportar un problema con mi pedido».
+  Elige 🕐 Llegó tarde · 🥶 Llegó frío · 📦 Llegó incompleto · ❓ Otro problema, escribe un comentario corto (obligatorio solo en «Otro»), agrega una foto si quiere y toca **ENVIAR REPORTE** → «💛 ¡Recibimos tu reporte! Te responderemos hoy antes de las 6:00 p. m.». No se pide número de pedido, nombre, mamita ni fecha: salen del pedido. Un reporte por pedido; después ve su estado y la respuesta de MAMAYS.
+- **Perfil → 🛟 Ayuda y soporte → 📄 Política de atención de reclamos** (bloques 1–6 y «💛 Nuestro compromiso»).
+- **Administrador → Reclamos** («Reclamos de comensales»): indicadores Pendientes / Respondidos / Cerrados / Total, flujo visual, filtros por estado y problema, búsqueda, tabla en computadora/tablet y tarjetas en celular. En el detalle: «Atención del reclamo» con la respuesta al cliente, la solución ofrecida (Disculpa y revisión · Beneficio para próximo pedido · Devolución parcial · Devolución total · Otra) y la fecha y hora de respuesta registrada sola. «✅ Marcar como cerrado» solo después de responder. Al admin le llega «⚠️ Nuevo reclamo» y al comensal la respuesta y el cierre.
+- Base de datos: tabla `reclamos` y funciones `comensal_reportar_problema`, `admin_reclamos`, `admin_responder_reclamo`, `admin_cerrar_reclamo` (en `supabase/mamays-v7.1.sql`).
+
+## Novedades 7.1 · Pago del delivery al repartidor, GPS en vivo y entrega confirmada por los tres
+
+> Base de datos: ejecuta `supabase/mamays-v7.1.sql` en el SQL Editor (o pide «aplica la 7.1»).
+
+- **Constancia del delivery directo al repartidor:** en su pedido, el comensal ve el número del aliado, le paga el delivery por Yape/Plin y adjunta **captura + código** → al repartidor le llega **«💸 ¡Te llegó el pago del delivery!»** y en «En ruta» ve **«Te pagaron el delivery»** con el código y **«Ver constancia»**. Si pagó antes de que alguien tome el pedido, el aviso le llega al tomarlo («💸 Delivery ya pagado» en la tarjeta).
+- **GPS en vivo:** el repartidor toca **«Activar mi GPS»** (queda recordado). Desde que toma el pedido manda su ubicación (cada 10 s o al moverse 25 m): la **mamá** ve a cuánto está de su cocina y, en camino, **mamá y comensal** ven **«A 950 m · llega en ~5 min · 📡 GPS en vivo»** con el mapa (recorrido y faltante reales).
+- **Llegada con vibración:** a ~**100 m** del destino el GPS marca la llegada solo (o el repartidor toca **«Llegué»**) → **«📍 ¡Tu pedido llegó!»** al comensal y **«📍 El repartidor llegó»** a la mamá, con **vibración fuerte**.
+- **Entrega confirmada por los tres:** el comensal toca **«🙋 Ya me entregaron el pedido»** (avisa a la mamá y al repartidor); el repartidor toca **«Entregué»** (avisa a los dos); la mamá, al recibir ese aviso, toca **«✅ Pedido entregado»** (avisa al comensal). El pedido queda en «Activos» de la mamá hasta que confirme.
+- **Historial:** el comensal ve en su pedido **Llegó · Entregado por el repartidor · Confirmado por la mamita · Recibido por ti** (con horas) y en «Mis pedidos» **«🛵 Entregado por … · confirmado por la mamita ✓ 3/3»**. El historial del repartidor muestra pago y confirmaciones.
+- **Mapas:** se quitó CARTO (ahora pide clave y mostraba «API KEY REQUIRED»); se usa el mapa de calles de Esri con respaldo de OpenStreetMap.
+- **Navegación real del repartidor** (pantalla «En ruta»): mapa con su ícono 🛵 que **se mueve con el GPS del celular** (y su rastro), la **ruta por las calles** con **OSRM + OpenStreetMap** desde donde está hasta la cocina (antes de «Recogí») o hasta el comensal, con **distancia y tiempo**; se recalcula si se sale de la ruta. Botón **«Centrar en mí»**. Botones **«Google Maps»** y **«Waze»** con las coordenadas exactas del destino (navegación por voz).
+- **Foto de evidencia de la entrega:** en «En ruta» el repartidor toca **«Tomar foto»** (abre la cámara). La foto le llega al **comensal**, a la **mamita** y al **administrador** con **día y hora** («📸 Foto de entrega · … el 05/12/2026 a las 12:55 p. m.»). El comensal y la mamita la ven en su pedido; el administrador tiene el **«📸 Registro de fotos de entrega»** en «Repartidores» (pedido, repartidor, fecha, hora, dirección y confirmaciones).
+
+### ¿Dónde va la API Key de los mapas?
+
+**No necesitas ninguna.** La ruta por calles usa **OSRM con OpenStreetMap**, que es gratuito y sin clave; Google Maps y Waze se abren con un enlace (tampoco piden clave).
+- Si algún día montas tu **propio servidor OSRM**, pega su dirección en **`public/config.js`, en la línea `rutasUrl: '',`** (por ejemplo `rutasUrl: 'https://osrm.midominio.pe/route/v1/driving',`).
+- No usamos la Directions API de Google: no se puede llamar directo desde la app (Google la bloquea para apps web) y sus condiciones no permiten dibujar sus rutas en otro mapa.
+
+### Permisos de ubicación y cámara
+
+- **Android:** `npm run android:prepare` agrega solo al `AndroidManifest.xml` los permisos `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` y `CAMERA` (lo mismo hace GitHub al compilar el APK). La primera vez, el celular pregunta «¿Permitir que MAMAYS acceda a la ubicación?» → **Mientras se usa la app**.
+- **iPhone (iOS, en una Mac con Xcode):** `npm run ios:prepare` crea la carpeta `ios/` y agrega a `ios/App/App/Info.plist` los textos `NSLocationWhenInUseUsageDescription`, `NSCameraUsageDescription` y `NSPhotoLibraryUsageDescription`. Luego `npx cap open ios` → elige tu equipo en *Signing* → *Run*.
+- El GPS funciona **con la app abierta** (no en segundo plano): el repartidor debe dejar MAMAYS abierta mientras reparte (puede usar Google Maps/Waze en pantalla dividida).
+
 ## Novedades 7.0 · Pedidos todo el día, pago único a MAMAYS, delivery con aliados y Navidad
 
 - **Pedidos abiertos todo el día.** Ya no hay cierre a las 10:00.

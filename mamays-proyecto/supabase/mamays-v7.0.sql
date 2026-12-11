@@ -935,6 +935,7 @@ end $$;
 drop trigger if exists orders_hora_listo_auto on public.orders;
 create trigger orders_hora_listo_auto before update of status on public.orders for each row execute function public.hora_listo_auto();
 
+drop function if exists public.repartidor_posicion(double precision, double precision);
 create or replace function public.repartidor_posicion(p_lat double precision, p_lng double precision) returns void
 language plpgsql security definer set search_path = public as $$
 declare yo public.profiles;
@@ -971,3 +972,4 @@ begin
 end $$;
 revoke all on function public.repartidor_elegir_aliado(text) from public, anon;
 grant execute on function public.repartidor_elegir_aliado(text) to authenticated;
+
