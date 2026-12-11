@@ -435,30 +435,7 @@ export function ComensalProfile() {
             <p className="truncate text-[13.5px] text-white/90">Qué bueno verte por aquí ❤️</p></div>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2.5 lg:hidden" data-testid="menu-perfil">
-        {([['🧾', 'Mis pedidos', () => nav('/comensal/pedidos')], ['❤️', 'Mis favoritos', () => nav('/comensal/favoritos')], ['🪙', 'Mis monedas', () => nav('/comensal/monedas')],
-          ['👤', 'Mis datos', () => setTab('datos')], ['🍲', 'Mis preferencias', () => irA('preferencias')], ['🛡️', 'Mis alergias', () => irA('alergias')]] as const).map(([e, l, go]) => (
-          <button key={l} onClick={go} className="tarjeta flex flex-col items-center gap-1.5 px-1 py-3.5 text-center">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-guinda-50 text-[25px]" aria-hidden>{e}</span>
-            <span className="text-[12.5px] font-extrabold leading-tight text-tinta">{l}</span>
-          </button>
-        ))}
-      </div>
-      <Link to="/comensal/mensajes" className="tarjeta mt-2.5 flex items-center gap-3 p-3 lg:hidden">
-        <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>💬</span>
-        <span className="flex-1"><b className="block text-[14.5px] text-tinta">Mis mensajes</b><span className="text-[12px] text-gris">Tus charlas con las mamitas</span></span>
-        <ChevronRight size={18} className="text-gris" />
-      </Link>
-      <Link to="/comensal/eventos" className="tarjeta mt-2.5 flex items-center gap-3 p-3 lg:hidden">
-        <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>🎉</span>
-        <span className="flex-1"><b className="block text-[14.5px] text-tinta">Mis eventos</b><span className="text-[12px] text-gris">Cumpleaños, reuniones y graduaciones</span></span>
-        <ChevronRight size={18} className="text-gris" />
-      </Link>
-      <div className="tarjeta mb-5 mt-2.5 flex items-center gap-3 p-3" data-testid="tarjeta-direccion">
-        <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>📍</span>
-        <span className="min-w-0 flex-1"><b className="block text-[14.5px] text-tinta">Dirección de entrega</b><span className="block truncate text-[12.5px] text-gris">{profile!.address || 'Aún no la agregas'}{profile!.zone ? ` · ${profile!.zone}` : ''}</span></span>
-        <button onClick={() => irA('direccion')} className="rounded-full bg-guinda-50 px-3.5 py-2 text-[13px] font-extrabold text-guinda">Editar</button>
-      </div>
+      {/* v7.7 · el perfil va directo a «Sobre mí / Mis datos»: lo demás ya está en la barrita ☰ */}
       <div className="mb-4 grid grid-cols-2 gap-1 rounded-full bg-white p-1 sombra-suave" role="tablist">
         {([['resumen', 'Sobre mí'], ['datos', 'Mis datos']] as const).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
@@ -466,11 +443,7 @@ export function ComensalProfile() {
         ))}
       </div>
       {tab === 'resumen' ? <><PerfilResumen profile={profile!} /><MiReputacion id={profile!.id} />
-        <Link to="/comensal/ayuda" className="tarjeta mt-4 flex min-h-[68px] items-center gap-3 p-4" data-testid="ir-ayuda-soporte">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-guinda-50 text-[22px]">🛟</span>
-          <span className="flex-1"><span className="block text-[17px] font-extrabold text-tinta">Ayuda y soporte</span><span className="text-[13px] text-gris">📄 Política de atención de reclamos</span></span>
-          <ChevronRight size={20} className="text-gris" />
-        </Link></> : (
+</> : (
       <div className="space-y-4">
         <Field label="Foto de perfil" optional><ImagePicker images={f.avatar_url ? [f.avatar_url] : []} onChange={(v) => set('avatar_url', v[0] ?? '')} max={1} kind="avatar" label="Subir foto" /></Field>
         <Field label="Nombres y apellidos"><input className="field-input" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} /></Field>

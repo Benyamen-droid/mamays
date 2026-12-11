@@ -10,7 +10,6 @@ import { COMISION_PCT, comisionDe, parteMamita, ACTIVE_STATUSES, ALERGENOS, CATE
 import type { DeliveryMode, Dish, DishView, Extra, Order, Review } from '../../lib/types'
 import { celularValido, comprimirImagen, fechaHora, hora, primerNombre, soles } from '../../lib/format'
 import { RouteCard } from '../../components/RouteCard'
-import fotoOlla from '../../assets/olla-real.jpg'
 import { IngredientePicker, NutricionInput } from '../../components/Nutricion'
 import { alergenosDe, claveParaTexto, deducirIconos, iconoExtra, ingrediente } from '../../lib/ingredientes'
 import { getMyLocation } from '../../lib/route'
@@ -47,7 +46,6 @@ export function MamitaHome() {
   const sinStock = (dishes ?? []).filter((d) => !d.paused && d.available === 0).length
   const [monedas, setMonedas] = useState<number | null>(null)
   const [cumple, setCumple] = useState(false)
-  const bannerIdx = new Date().getDate() % BANNERS.length
   useEffect(() => {
     api.misMonedas().then((m) => setMonedas(m.saldo)).catch(() => {})
     api.regaloCumpleanos().then((ok) => { setCumple(ok); if (ok) api.misMonedas().then((m) => setMonedas(m.saldo)).catch(() => {}) }).catch(() => {})
@@ -99,18 +97,7 @@ export function MamitaHome() {
       {dishes && <PrimerosPasos dishCount={dishes.length} />}
       {sinStock > 0 && <p className="mb-3 rounded-2xl bg-[#fff4ea] p-3 text-sm text-[#9a4b0f]">{sinStock} plato(s) sin porciones. Actualízalos en <Link to="/mamita/platos" className="font-bold underline">Mis platitos</Link>.</p>}
 
-      {/* banner coral con foto: invitación a publicar */}
-      <Link to="/mamita/platos/nuevo" className="hero-coral relative flex min-h-[132px] items-stretch overflow-hidden rounded-[26px] text-white" data-testid="banner-mamita">
-        <div className="relative z-[1] flex flex-1 flex-col justify-center p-4 pr-1">
-          <p className="font-serif text-[20px] font-extrabold leading-[1.1]">{BANNERS[bannerIdx][0]}</p>
-          <p className="mt-1 text-[12.5px] text-white/90">{BANNERS[bannerIdx][1]}</p>
-          <span className="mt-2 inline-flex w-fit items-center gap-1 rounded-full bg-white px-3.5 py-1.5 text-[12.5px] font-extrabold text-guinda">Publicar mi platito <ChevronRight size={14} /></span>
-        </div>
-        <div className="relative w-[38%] max-w-[150px] shrink-0" aria-hidden>
-          <img src={fotoOlla} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ maskImage: 'linear-gradient(90deg, transparent 0%, #000 35%)', WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, #000 35%)' }} />
-          <span className="vapor-banner left-[45%]" /><span className="vapor-banner left-[70%]" />
-        </div>
-      </Link>
+      {/* v7.7 · se quitó el anuncio «Publica tu platito…»: ya está en «¿Qué quieres hacer hoy?» */}
 
       </div>
       <div>
@@ -137,11 +124,6 @@ export function MamitaHome() {
     </Screen>
   )
 }
-const BANNERS = [
-  ['¿Qué vas a cocinar hoy?', 'Publica tu platito y déjalo que hable por ti.'],
-  ['Tu sazón puede llegar a más hogares.', 'Una buena foto hace que te pidan más.'],
-  ['Publica tu platito y déjalo que hable por ti.', 'Los comensales de tu zona lo ven al instante.'],
-] as const
 const MenuRow = ({ to, icon, title, text }: { to: string; icon: React.ReactNode; title: string; text: string }) => (
   <Link to={to} className="flex items-center gap-4 rounded-[20px] border border-borde bg-white p-4">
     <span className="grid h-12 w-12 place-items-center rounded-2xl bg-crema-200 text-guinda">{icon}</span>
