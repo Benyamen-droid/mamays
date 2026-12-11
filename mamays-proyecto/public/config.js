@@ -29,4 +29,8 @@ window.MAMAYS_CONFIG = {
   // Las mamás ingresan con su CELULAR: su cuenta usa este correo del equipo + "+cel<número>" (no se le envía nada).
   correoMamas: 'mamayspuno@gmail.com',
   mercadoPagoPublicKey: '',
+  // NAVEGACIÓN DEL REPARTIDOR (ruta real por calles, distancia y tiempo): usa OSRM + OpenStreetMap,
+  // que es GRATIS y NO necesita API Key. Déjalo vacío. Solo si montas tu propio servidor OSRM,
+  // pon aquí su dirección (ej. 'https://osrm.midominio.pe/route/v1/driving').
+  rutasUrl: '',
 }
