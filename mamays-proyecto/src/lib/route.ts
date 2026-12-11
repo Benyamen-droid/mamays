@@ -6,6 +6,7 @@
  */
 import { Capacitor } from '@capacitor/core'
 import { Geolocation } from '@capacitor/geolocation'
+import { abrirAjustesUbicacion } from './ubicacionAjustes'
 
 export type LatLng = { lat: number; lng: number }
 export type TravelMode = 'foot' | 'car'
@@ -38,14 +39,18 @@ export async function getMyLocation(): Promise<LatLng> {
   if (Capacitor.isNativePlatform()) {
     let perm = await Geolocation.checkPermissions()
     if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') perm = await Geolocation.requestPermissions()
-    if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') throw new Error('UBICACION_DENEGADA')
+    // v7.3: sin permiso o con el GPS apagado, se abren DIRECTO los ajustes del celular para activarlo
+    if (perm.location !== 'granted' && perm.coarseLocation !== 'granted') { abrirAjustesUbicacion('app'); throw new Error('UBICACION_DENEGADA') }
     try {
       const p = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 })
       const r = { lat: p.coords.latitude, lng: p.coords.longitude }; remember(r); return r
     } catch (e) {
-      throw new Error(/denied|permission/i.test(String(e)) ? 'UBICACION_DENEGADA' : 'UBICACION_NO_DISPONIBLE')
+      const denegado = /denied|permission/i.test(String(e))
+      abrirAjustesUbicacion(denegado ? 'app' : 'gps')
+      throw new Error(denegado ? 'UBICACION_DENEGADA' : 'UBICACION_NO_DISPONIBLE')
     }
   }
+  if (!window.isSecureContext) throw new Error('UBICACION_INSEGURA')
   if (!('geolocation' in navigator)) throw new Error('UBICACION_NO_DISPONIBLE')
   return new Promise((res, rej) => {
     navigator.geolocation.getCurrentPosition(
@@ -88,7 +93,12 @@ export async function getRoute(from: LatLng, to: LatLng, mode: TravelMode): Prom
   const hit = cache.get(key)
   if (hit) return hit
   const perfil = mode === 'foot' ? 'routed-foot' : 'routed-car'
-  const url = `https://routing.openstreetmap.de/${perfil}/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`
+  // Rutas por calles con OSRM + OpenStreetMap: GRATIS y SIN API Key. Si tienes tu propio servidor OSRM,
+  // pon su dirección en public/config.js → rutasUrl (se usa solo para moto/auto).
+  const propio = (window as unknown as { MAMAYS_CONFIG?: { rutasUrl?: string } }).MAMAYS_CONFIG?.rutasUrl?.trim().replace(/\/+$/, '')
+  const url = propio && mode === 'car'
+    ? `${propio}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`
+    : `https://routing.openstreetmap.de/${perfil}/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`
   try {
     const ctrl = new AbortController()
     const t = setTimeout(() => ctrl.abort(), 7000)

@@ -86,13 +86,33 @@ fs.writeFileSync(path.join(drawable, 'ic_stat_mamays.xml'), `<?xml version="1.0"
 </vector>
 `)
 
-// 3b) Permiso de ubicación (para calcular la ruta y el tiempo de llegada)
+// 3b) Permisos de ubicación (GPS en vivo del repartidor, ruta y tiempo de llegada) y de cámara (foto de entrega)
 const manifest = path.join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml')
 let mf = fs.readFileSync(manifest, 'utf8')
-if (!mf.includes('ACCESS_FINE_LOCATION')) {
-  mf = mf.replace('</manifest>', `    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+const permisos = [
+  '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+  '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+  '<uses-feature android:name="android.hardware.location.gps" android:required="false" />',
+  '<uses-permission android:name="android.permission.CAMERA" />',
+  '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+]
+const faltan = permisos.filter((x) => !mf.includes(x.match(/android:name="([^"]+)"/)[1]))
+if (faltan.length) {
+  mf = mf.replace('</manifest>', faltan.map((x) => `    ${x}`).join('\n') + '\n</manifest>')
+  fs.writeFileSync(manifest, mf)
+}
+
+// 3c) v7.3 · Android 11+: permitir abrir Waze y Google Maps directo (navegación por voz)
+mf = fs.readFileSync(manifest, 'utf8')
+if (!mf.includes('<queries>')) {
+  mf = mf.replace('</manifest>', `    <queries>
+        <package android:name="com.waze" />
+        <package android:name="com.google.android.apps.maps" />
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="waze" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="google.navigation" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent>
+        <intent><action android:name="android.settings.LOCATION_SOURCE_SETTINGS" /></intent>
+    </queries>
 </manifest>`)
   fs.writeFileSync(manifest, mf)
 }

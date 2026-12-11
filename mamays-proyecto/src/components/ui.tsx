@@ -1,9 +1,10 @@
+import { BotonMenu, MenuEscritorio } from './MenuLateral'
 import { inicioDe } from '../lib/types'
 import { MAMAYS_CORAL, MamaysLogo } from './Brand'
 import { useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Bell, ChefHat, ChevronLeft, Clock, Coins, CookingPot, DoorOpen, ImagePlus, Leaf, LogOut, Minus, Plus, ReceiptText, RotateCcw, Salad, ShoppingBag, Sparkles, Store, TriangleAlert, Trophy, Truck, UserRound, Wallet, X,
+  Bell, ChefHat, ChevronLeft, Clock, CookingPot, DoorOpen, ImagePlus, Leaf, LogOut, Minus, Plus, ReceiptText, RotateCcw, Salad, ShoppingBag, Sparkles, Store, TriangleAlert, Truck, UserRound, Wallet, X,
 } from 'lucide-react'
 import { useAuth, useCart, useNotifications, useToast } from '../context/AppContext'
 import { api } from '../data'
@@ -221,8 +222,8 @@ export function Card({ children, className = '', tone = 'white' }: { children: R
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={onClose} role="dialog" aria-modal="true" aria-label={title}>
-      <div className="rise w-full max-w-[480px] rounded-t-[28px] bg-white p-5 pb-8 safe-bottom max-h-[88vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 lg:items-center lg:p-8" onClick={onClose} role="dialog" aria-modal="true" aria-label={title}>
+      <div className="rise w-full max-w-[480px] rounded-t-[28px] bg-white p-5 pb-8 lg:max-w-[560px] lg:rounded-[28px] safe-bottom max-h-[88vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <div className="font-serif text-xl font-bold">{title}</div>
           <button onClick={onClose} aria-label="Cerrar" className="grid h-9 w-9 place-items-center rounded-full bg-crema"><X size={18} /></button>
@@ -234,7 +235,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
 }
 
 /* ---------------- Fotos ---------------- */
-export function ImagePicker({ images, onChange, max = 4, kind, label = 'Agregar foto' }: { images: string[]; onChange: (imgs: string[]) => void; max?: number; kind: ImageKind; label?: string }) {
+export function ImagePicker({ images, onChange, max = 4, kind, label = 'Agregar foto', camara = false }: { images: string[]; onChange: (imgs: string[]) => void; max?: number; kind: ImageKind; label?: string; /** abre directo la cámara trasera del celular */ camara?: boolean }) {
   const ref = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const { toast } = useToast()
@@ -272,7 +273,7 @@ export function ImagePicker({ images, onChange, max = 4, kind, label = 'Agregar 
           {busy ? 'Subiendo…' : label}
         </button>
       )}
-      <input ref={ref} type="file" accept="image/*" multiple={max > 1} hidden onChange={(e) => pick(e.target.files)} />
+      <input ref={ref} type="file" accept="image/*" multiple={max > 1} hidden capture={camara ? 'environment' : undefined} onChange={(e) => pick(e.target.files)} />
     </div>
   )
 }
@@ -288,8 +289,12 @@ export function Header() {
   const base = inicioDe(profile.role)
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur safe-top">
-      <div className="flex items-center justify-between px-4 py-2.5">
-        <Link to={base} aria-label="Ir al inicio de MAMAYS" className="relative">{navidad && <GorroNavidad className="gorro-logo" />}<Logo small /></Link>
+      <div className="flex items-center justify-between px-4 py-2.5 lg:px-10">
+        <div className="flex items-center gap-2.5">
+          <BotonMenu />
+          <Link to={base} aria-label="Ir al inicio de MAMAYS" className={`relative ${profile.role !== 'admin' ? 'lg:hidden' : ''}`}>{navidad && <GorroNavidad className="gorro-logo" />}<Logo small /></Link>
+          {profile.role !== 'admin' && <TituloPC />}
+        </div>
         <div className="flex items-center gap-1.5">
           {profile.role === 'mamita' && <span className="mr-1 hidden text-sm font-semibold text-cafe min-[380px]:inline">{primerNombre(profile.full_name)}</span>}
           {profile.role !== 'admin' && <button onClick={() => nav(`${base}/avisos`)} aria-label={`Avisos${unread ? `, ${unread} sin leer` : ''}`}
@@ -305,13 +310,31 @@ export function Header() {
             </button>
           )}
           {profile.role !== 'admin' && <Link to={`${base}/perfil`} aria-label="Mi cuenta" className="relative grid h-10 w-10 place-items-center rounded-full"><span className="grid h-10 w-10 place-items-center overflow-hidden rounded-full ring-2 ring-guinda-50"><Avatar name={profile.full_name} url={profile.avatar_url} size={40} /></span>{navidad && <Chullo className="chullo-avatar" />}</Link>}
-          <button onClick={async () => { await signOut(); nav('/') }} aria-label="Salir"
-            className="ml-0.5 grid h-10 w-10 place-items-center rounded-full text-gris hover:bg-crema"><LogOut size={18} /></button>
+          {/* v7.5: para comensal y mamita, «Cerrar sesión» está en la barrita ☰ (en el celular no cabía) */}
+          {profile.role === 'admin' && <button onClick={async () => { await signOut(); nav('/') }} aria-label="Salir"
+            className="ml-0.5 grid h-10 w-10 place-items-center rounded-full text-gris hover:bg-crema"><LogOut size={18} /></button>}
         </div>
       </div>
       {navidad ? <GuirnaldaNavidad /> : <div className="aguayo h-[10px] w-full" aria-hidden />}
     </header>
   )
+}
+
+/** v7.5 · En PC, la barra de arriba dice en qué parte estás */
+const TITULOS_PC: [RegExp, string][] = [
+  [/^\/comensal\/?$/, 'Platitos de hoy'], [/^\/comensal\/pedidos\/./, 'Detalle de mi pedido'], [/^\/comensal\/pedidos/, 'Mis pedidos'],
+  [/^\/comensal\/perfil/, 'Mi perfil'], [/^\/comensal\/carrito/, 'Mi carrito'], [/^\/comensal\/favoritos/, 'Mis favoritos'],
+  [/^\/comensal\/monedas/, 'Mis monedas'], [/^\/comensal\/mejores/, 'Mejores'], [/^\/comensal\/ayuda/, 'Ayuda y soporte'],
+  [/^\/comensal\/eventos/, 'Mis eventos'], [/^\/comensal\/mensajes|\/chat/, 'Mensajes'], [/^\/comensal\/plato/, 'Platito'],
+  [/^\/comensal\/mamita/, 'Cocina de la mamita'], [/^\/comensal\/mapa/, 'Mapa'], [/avisos/, 'Avisos'],
+  [/^\/mamita\/?$/, 'Mi cocina'], [/^\/mamita\/pedidos/, 'Mis pedidos'], [/^\/mamita\/ventas/, 'Mis ventas'], [/^\/mamita\/perfil/, 'Mi perfil'],
+  [/^\/mamita\/platos\/nuevo/, 'Publicar mi platito'], [/^\/mamita\/platos/, 'Mis platitos'], [/^\/mamita\/monedas/, 'Mis monedas'],
+  [/^\/mamita\/eventos/, 'Pedidos para eventos'], [/^\/mamita\/mensajes/, 'Mensajes'], [/^\/mamita\/guia/, 'Guía de uso'],
+]
+function TituloPC() {
+  const { pathname } = useLocation()
+  const t = TITULOS_PC.find(([r]) => r.test(pathname))?.[1]
+  return t ? <h2 className="hidden font-serif text-[22px] font-extrabold text-tinta lg:block" data-testid="titulo-pc">{t}</h2> : null
 }
 
 export function BottomNav() {
@@ -328,13 +351,12 @@ export function BottomNav() {
     : [
         { to: '/comensal', label: 'Inicio', icon: <CookingPot size={21} /> },
         { to: '/comensal/pedidos', label: 'Mis pedidos', icon: <ReceiptText size={21} /> },
-        { to: '/comensal/mejores', label: 'Mejores', icon: <Trophy size={21} /> },
-        { to: '/comensal/monedas', label: 'Monedas', icon: <Coins size={21} /> },
+        // v7.4: «Mejores» y «Monedas» ahora están en la barrita ☰
         { to: '/comensal/perfil', label: 'Mi perfil', icon: <UserRound size={21} /> },
       ]
   const active = (to: string) => (to === '/comensal' ? loc.pathname === to : to === '/mamita' ? loc.pathname === to || loc.pathname.startsWith('/mamita/platos') || loc.pathname.startsWith('/mamita/monedas') : loc.pathname.startsWith(to))
   return (
-    <nav data-flotante className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[480px] rounded-t-[22px] bg-white shadow-[0_-8px_24px_-12px_rgb(70_25_25/0.35)] safe-bottom" aria-label="Navegación principal">
+    <nav data-flotante className="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-[480px] rounded-t-[22px] lg:hidden bg-white shadow-[0_-8px_24px_-12px_rgb(70_25_25/0.35)] safe-bottom" aria-label="Navegación principal">
       <div className="flex px-1">
         {items.map((it) => (
           <Link key={it.to} to={it.to} aria-current={active(it.to) ? 'page' : undefined}
@@ -349,10 +371,13 @@ export function BottomNav() {
 }
 
 export function Screen({ children, nav = true, header = true, className = '' }: { children: ReactNode; nav?: boolean; header?: boolean; className?: string }) {
+  const { profile } = useAuth()
+  const conMenu = profile?.role === 'comensal' || profile?.role === 'mamita'
   return (
-    <div className="min-h-full">
+    <div className={`min-h-full ${conMenu ? 'escritorio-con-menu lg:pl-[280px]' : ''}`}>
+      {conMenu && <MenuEscritorio />}
       {header && <Header />}
-      <main className={`px-5 pt-5 ${nav ? 'pb-40' : 'pb-24'} ${className}`}>{children}</main>
+      <main className={`px-5 pt-5 ${nav ? 'pb-40' : 'pb-24'} lg:px-10 lg:pb-16 lg:pt-8 ${className}`}><div className="pantalla-pc mx-auto w-full lg:max-w-[1180px]">{children}</div></main>
       {nav && <BottomNav />}
     </div>
   )
@@ -361,7 +386,7 @@ export function Screen({ children, nav = true, header = true, className = '' }: 
 /** Cabecera coral (fondo coral → tarjetas blancas debajo). Se usa en todas las pantallas internas. */
 export function PageTitle({ eyebrow, title, text, icon, children }: { eyebrow: string; title: ReactNode; text?: ReactNode; icon?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="hero-coral -mx-5 -mt-5 mb-5 rounded-b-[30px] px-5 pb-7 pt-6 text-white">
+    <div className="hero-coral -mx-5 -mt-5 mb-5 rounded-b-[30px] px-5 pb-7 pt-6 text-white lg:mx-0 lg:mt-0 lg:mb-7 lg:rounded-[30px] lg:px-10 lg:pb-9 lg:pt-8">
       <AdornosColgantes />
       <div className="relative z-[1] flex items-start gap-3">
         <div className="min-w-0 flex-1">

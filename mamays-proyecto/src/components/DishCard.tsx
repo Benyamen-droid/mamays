@@ -42,7 +42,7 @@ export function DishCard({ d, fav, onFav, userAllergies = [], distancia, enCarri
           <span className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/25 to-transparent" aria-hidden />
           {agotado && (
             <div className="absolute inset-0 grid place-items-center bg-guinda/75">
-              <span className="rounded-full border border-white/60 px-3 py-1 text-xs font-extrabold tracking-[0.2em] text-white">AGOTADO</span>
+              <span className="rounded-full border border-white/60 px-3 py-1 text-xs font-extrabold tracking-[0.2em] text-white">{d.mamita_cerro_hoy ? 'CERRADO HOY' : 'AGOTADO'}</span>
             </div>
           )}
           {/* insignias, como en las apps de delivery */}

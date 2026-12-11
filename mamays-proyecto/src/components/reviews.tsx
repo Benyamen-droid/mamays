@@ -5,7 +5,7 @@ import { useAuth, useToast } from '../context/AppContext'
 import type { Review } from '../lib/types'
 import { haceCuanto } from '../lib/format'
 import { Avatar, Button } from './ui'
-import { Ollitas, OllitasInput, Tenedores, TenedoresInput } from './Cocina'
+import { Icono, Ollitas, OllitasInput, Tenedores, TenedoresInput } from './Cocina'
 
 /** Calificar: la mamita en OLLITAS y cada plato en TENEDORES */
 export function StarsInput({ value, onChange, label, tipo = 'olla' }: { value: number; onChange: (n: number) => void; size?: number; label: string; tipo?: 'olla' | 'tenedor' }) {
@@ -151,4 +151,35 @@ export function ComentariosOllitas({ reviews }: { reviews: Review[] }) {
       ))}
     </ul>
   )
+}
+
+/* ---------------- v7.1 · Calificación del pedido en OLLITAS (1 a 5) y estado de aprobación ---------------- */
+export function Estrellas({ value, size = 16 }: { value: number; size?: number }) {
+  return (
+    <span className="inline-flex items-center gap-0.5" aria-label={`${String(value).replace('.', ',')} de 5 ollitas`} data-testid="ollitas" data-valor={value}>
+      {[0, 1, 2, 3, 4].map((k) => <Icono key={k} tipo="olla" frac={value - k} size={size} />)}
+    </span>
+  )
+}
+const TEXTO_OLLITAS = ['', 'Muy malo', 'Malo', 'Regular', 'Bueno', '¡Excelente!']
+export function EstrellasInput({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
+  return (
+    <div>
+      <div className="flex items-center gap-1.5" role="radiogroup" aria-label={label} data-testid="ollitas-input">
+        {[1, 2, 3, 4, 5].map((k) => (
+          <button key={k} type="button" role="radio" aria-checked={value === k} aria-label={`${k} ${k === 1 ? 'ollita' : 'ollitas'}`} onClick={() => onChange(k)}
+            className={`grid h-12 w-12 place-items-center rounded-2xl transition active:scale-90 ${k <= value ? 'bg-white shadow-sm' : ''}`} data-testid={`ollita-${k}`}>
+            <Icono tipo="olla" frac={k <= value ? 1 : 0} size={36} />
+          </button>
+        ))}
+      </div>
+      <p className="mt-0.5 h-5 text-[13px] font-bold text-[#B5462A]">{value ? `${value} de 5 ollitas · ${TEXTO_OLLITAS[value]}` : 'Toca de 1 a 5 ollitas'}</p>
+    </div>
+  )
+}
+/** «⏳ Pendiente de aprobación» · «✅ Aprobado» · «❌ No publicado» */
+export function ChipModeracion({ estado }: { estado?: 'pendiente' | 'aprobado' | 'rechazado' }) {
+  const e = estado ?? 'aprobado'
+  const v = e === 'pendiente' ? ['bg-[#FFF3D6] text-[#8a5a00]', '⏳ Pendiente de aprobación'] : e === 'aprobado' ? ['bg-[#E6F7EE] text-[#1d6b41]', '✅ Aprobado · publicado'] : ['bg-[#FDE8E8] text-[#a32020]', '❌ No publicado']
+  return <span className={`inline-flex rounded-full px-2.5 py-1 text-[12.5px] font-extrabold ${v[0]}`} data-testid="estado-moderacion" data-estado={e}>{v[1]}</span>
 }

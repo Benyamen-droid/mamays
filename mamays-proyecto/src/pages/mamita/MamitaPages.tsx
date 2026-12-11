@@ -1,3 +1,4 @@
+import { CierrePedidosMamita, VideoPresentacion, videoValido } from '../../components/ConfianzaMamita'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -19,8 +20,9 @@ import { CalificarComensal, MiDesempeno, NormasCasa } from './Desempeno'
 import { Ollitas, PlatoMesa, Tenedores } from '../../components/Cocina'
 import type { Reputacion } from '../../lib/types'
 import { OrderItems, OrderTotals, StatusBadge, VoucherImage } from '../../components/orders'
-import { AdornosColgantes, SaludoNavidad, esNavidad } from '../../components/Navidad'
+import { AdornosColgantes } from '../../components/Navidad'
 import { SeguimientoReparto } from '../../components/SeguimientoReparto'
+import { ConfirmarEntregaMamita, EntregaConfirmada } from '../../components/EntregaReparto'
 import {
   Avatar, Button, Card, CheckGrid, DishPhoto, EmptyState, Eyebrow, Field, ImagePicker, Loading, PageTitle, Screen, Segmented, Sheet, Stepper,
 } from '../../components/ui'
@@ -53,7 +55,7 @@ export function MamitaHome() {
 
   return (
     <Screen>
-      <div className="hero-coral -mx-5 -mt-5 mb-4 rounded-b-[30px] px-5 pb-6 pt-5 text-white">
+      <div className="hero-coral -mx-5 -mt-5 mb-4 rounded-b-[30px] px-5 pb-6 pt-5 text-white lg:mx-0 lg:mt-0 lg:mb-7 lg:rounded-[30px] lg:px-9 lg:pb-8 lg:pt-7">
         <AdornosColgantes />
         <div className="relative z-[1] flex items-center gap-3">
           <div className="rounded-full ring-4 ring-white/40"><Avatar name={profile!.full_name} url={profile!.avatar_url} size={58} /></div>
@@ -68,7 +70,6 @@ export function MamitaHome() {
             <p className="text-[13.5px] leading-snug"><b className="block text-[15px]">¡Feliz cumpleaños, mamita!</b>MAMAYS te regaló 20 monedas para celebrar contigo ❤️</p>
           </div>
         )}
-        {esNavidad() && <div className="relative z-[1]"><SaludoNavidad rol="mamita" /></div>}
         {/* «Tu cocina hoy» */}
         <div className="relative z-[1] mt-4 rounded-[24px] bg-white p-3 text-tinta shadow-[0_14px_30px_-18px_rgb(60_10_10/0.9)]" data-testid="tu-cocina-hoy">
           <p className="px-1 font-serif text-[17px] font-bold">Tu cocina hoy</p>
@@ -85,6 +86,10 @@ export function MamitaHome() {
           {porAtender > 0 && <p className="mt-2 px-1 text-[12px] text-gris">Tienes <b className="text-guinda">{porAtender} por atender</b> ahora mismo.</p>}
         </div>
       </div>
+      {/* v7.5 · en PC: a la izquierda el día de hoy, a la derecha qué quieres hacer */}
+      <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-8">
+      <div>
+      <CierrePedidosMamita />
       {nuevos > 0 && (
         <Link to="/mamita/pedidos" className="rise mb-4 flex items-center gap-3 rounded-2xl bg-guinda p-4 text-white shadow-lg">
           <span className="relative flex h-3 w-3"><span className="absolute h-full w-full animate-ping rounded-full bg-white/70" /><span className="relative h-3 w-3 rounded-full bg-white" /></span>
@@ -107,8 +112,10 @@ export function MamitaHome() {
         </div>
       </Link>
 
-      <h2 className="mb-3 mt-6 font-serif text-[21px] font-bold text-tinta">¿Qué quieres hacer hoy?</h2>
-      <div className="grid grid-cols-2 gap-3" data-testid="acciones-mamita">
+      </div>
+      <div>
+      <h2 className="mb-3 mt-6 font-serif text-[21px] font-bold text-tinta lg:mt-0">¿Qué quieres hacer hoy?</h2>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-3" data-testid="acciones-mamita">
         {([['🍲', 'Publicar mi platito', '/mamita/platos/nuevo', 'Cuéntanos qué cocinaste'], ['📦', 'Mis pedidos', '/mamita/pedidos', porAtender ? `${porAtender} por atender` : 'Quién espera tus delicias'],
           ['💰', 'Mis ventas', '/mamita/ventas', 'Cuánto ganaste'], ['🫕', 'Mi desempeño', '/mamita/perfil?tab=desempeno', 'Tus ollitas y opiniones'],
           ['🪙', 'Mis monedas', '/mamita/monedas', 'Premios para tu cocina'], ['👩', 'Mi perfil', '/mamita/perfil', 'Tus datos y tu casa']] as const).map(([e, t, to, sub], i) => (
@@ -124,6 +131,8 @@ export function MamitaHome() {
         <MenuRow to="/mamita/mensajes" icon={<MessageCircle />} title="Mensajes" text="Responde las dudas de tus comensales" />
         <MenuRow to="/mamita/bienvenida?ver=1" icon={<PlayCircle />} title="Bienvenida y tu guía" text="Vuelve a ver el video y tus tarjetas" />
         <MenuRow to="/mamita/guia" icon={<BookOpen />} title="Guía de uso" text="Aprende paso a paso a usar MAMAYS" />
+      </div>
+      </div>
       </div>
     </Screen>
   )
@@ -160,7 +169,7 @@ export function MyDishes() {
       {!dishes ? <Loading /> : dishes.length === 0 ? (
         <EmptyState icon={<Target />} title="Aún no publicas platitos" text="Publica tu primer plato del día y los comensales de tu zona lo verán al instante." />
       ) : (
-        <div className="mt-5 space-y-4">
+        <div className="mt-5 space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5 lg:space-y-0">
           {dishes.map((d) => (
             <article key={d.id} className="tarjeta overflow-hidden">
               <div className="flex">
@@ -280,7 +289,7 @@ export function DishForm() {
       <PageTitle eyebrow={id ? 'Editar platito' : 'Nuevo platito'} title={id ? f.name || 'Editar platito' : 'Publica tu platito'} text={id ? 'Actualiza lo que haga falta.' : 'Cuéntanos qué preparaste hoy.'}>
         <Link to="/mamita/platos" className="inline-flex items-center gap-1 text-[13px] font-bold text-white/90"><ChevronRight size={16} className="rotate-180" /> Mis platitos</Link>
       </PageTitle>
-      <div className="space-y-4">
+      <div className="space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5 lg:space-y-0 lg:[&>button]:col-span-2 lg:[&>button]:mx-auto lg:[&>button]:w-full lg:[&>button]:max-w-[520px]">
         <Seccion n={1} titulo="Foto" sub="Una foto grande y bonita hace que te pidan más.">
           <Field label="Fotos del plato" error={errs.photos} hint="Hasta 4. La primera es la portada.">
             <ImagePicker images={f.photos ?? []} onChange={(v) => set('photos', v)} kind="dish" />
@@ -476,7 +485,10 @@ export function MamitaOrders() {
   useEffect(() => { api.misCalificacionesAComensales().then(setDados).catch(() => {}) }, [])
 
   const visibles = useMemo(() => (orders ?? []).filter((o) => o.status !== 'reservado' && o.status !== 'expirado'), [orders])
-  const list = visibles.filter((o) => (tab === 'activos' ? ACTIVE_STATUSES.includes(o.status) : !ACTIVE_STATUSES.includes(o.status)))
+  // v7.1: un pedido entregado por el repartidor sigue en «Activos» hasta que la mamita confirma «Pedido entregado»
+  const porConfirmar = (o: Order) => o.status === 'entregado' && !!o.repartidor_id && !o.entrega_mamita_at
+  const activo = (o: Order) => ACTIVE_STATUSES.includes(o.status) || porConfirmar(o)
+  const list = visibles.filter((o) => (tab === 'activos' ? activo(o) : !activo(o)))
 
   async function advance(o: Order) {
     const n = nextStatus(o.status, o.mode)
@@ -500,14 +512,14 @@ export function MamitaOrders() {
       <div className="mb-4 grid grid-cols-2 rounded-2xl bg-crema p-1">
         {(['activos', 'cerrados'] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} aria-pressed={tab === t} className={`rounded-xl py-2 text-sm font-bold capitalize ${tab === t ? 'bg-white text-guinda shadow-sm' : 'text-gris'}`}>
-            {t} {t === 'activos' && visibles.filter((o) => ACTIVE_STATUSES.includes(o.status)).length > 0 && `(${visibles.filter((o) => ACTIVE_STATUSES.includes(o.status)).length})`}
+            {t} {t === 'activos' && visibles.filter(activo).length > 0 && `(${visibles.filter(activo).length})`}
           </button>
         ))}
       </div>
       {!orders ? <Loading /> : list.length === 0 ? (
         <EmptyState icon={<Heart />} title={tab === 'activos' ? 'Aún no llegaron pedidos' : 'Sin pedidos cerrados'} text={tab === 'activos' ? 'Cuando llegue uno, lo verás aquí al instante.' : 'Los pedidos entregados o cancelados aparecerán aquí.'} />
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5 lg:space-y-0">
           {list.map((o) => {
             const n = nextStatus(o.status, o.mode)
             return (
@@ -575,7 +587,10 @@ export function MamitaOrders() {
                   </div>
                 )}
                 {/* v7.0 · repartidor aliado: el mismo estado que ven el comensal y el repartidor */}
-                {o.mode === 'delivery' && o.delivery_aliado && ['listo', 'en_camino'].includes(o.status) && <SeguimientoReparto o={o} />}
+                {o.mode === 'delivery' && o.delivery_aliado && ['listo', 'en_camino'].includes(o.status) && <SeguimientoReparto o={o} rol="mamita" cocina={profile?.home_lat != null && profile.home_lng != null ? { lat: profile.home_lat, lng: profile.home_lng } : profile?.lat != null && profile.lng != null ? { lat: profile.lat, lng: profile.lng } : null} />}
+                {/* v7.1 · la mamita confirma «Pedido entregado» después del repartidor; se ven las tres confirmaciones */}
+                <ConfirmarEntregaMamita o={o} onListo={load} />
+                <EntregaConfirmada o={o} rol="mamita" />
                 {o.mode === 'delivery' && o.status === 'en_camino' && !o.repartidor_id && (
                   o.llegada_at
                     ? <p className="mt-3 flex items-center gap-2 rounded-2xl bg-[#FCE7F1] px-3 py-2 text-[13px] font-semibold text-cafe" data-testid="llegada-avisada">📍 Avisaste la llegada a las {hora(o.llegada_at)}. Cuando lo reciba, márcalo como entregado.</p>
@@ -782,6 +797,7 @@ export function MamitaProfile() {
 
   async function save() {
     if (!celularValido(f.phone)) return toast('Revisa tu número de celular', 'error')
+    if (!videoValido(f.video_presentacion ?? '')) return toast('Revisa el enlace del video', 'error')
     setBusy(true)
     try { const p = await api.updateProfile({ ...f, phone: f.phone.replace(/\D/g, ''), yape_phone: f.yape_phone.replace(/\D/g, ''), plin_phone: (f.plin_phone ?? '').replace(/\D/g, '') }); setProfile(p); setF(p); setEdit(false); toast('Perfil actualizado') }
     catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
@@ -857,7 +873,13 @@ export function MamitaProfile() {
           </>
         ) : !edit ? (
           <>
-            {p.bio && <div className="tarjeta mt-4 p-4"><p className="text-[12px] font-extrabold uppercase tracking-wider text-guinda">Mi presentación</p><p className="mt-1 text-[15px] text-tinta">{p.bio}</p></div>}
+            {/* v7.6 · presentación y video en UNA sola tarjeta (antes el cuadro del video se veía montado encima) */}
+            <section className="tarjeta mt-4 p-4" data-testid="mi-presentacion">
+              <p className="text-[12px] font-extrabold uppercase tracking-wider text-guinda">Mi presentación</p>
+              {p.bio ? <p className="mt-1 text-[15px] text-tinta">{p.bio}</p> : <p className="mt-1 text-[14px] text-gris">Aún no escribes tu presentación. Tócala en «Editar perfil y fotos».</p>}
+              {!p.video_presentacion && <button onClick={() => setEdit(true)} className="mt-3 flex w-full items-center gap-3 rounded-[18px] border border-dashed border-guinda/30 bg-guinda-50/60 p-3 text-left" data-testid="agregar-video"><span className="grid h-11 w-11 place-items-center rounded-2xl bg-white text-[22px]" aria-hidden>🎥</span><span className="flex-1"><b className="block">Agrega tu video de presentación</b><span className="text-xs text-gris">Un video corto genera confianza: los comensales te conocen antes de pedir</span></span><ChevronRight className="text-gris" /></button>}
+            </section>
+            {p.video_presentacion && <VideoPresentacion url={p.video_presentacion} nombre={primerNombre(p.full_name)} />}
             <Card tone="crema" className="mt-3 space-y-2 text-sm">
               <div><div className="text-[10px] font-bold uppercase tracking-wider text-gris">Zona pública</div>{p.public_zone_label || p.zone}</div>
               <div><div className="text-[10px] font-bold uppercase tracking-wider text-gris">Pagos</div>Los comensales pagan por Yape o Plin al número de MAMAYS; MAMAYS te entrega tu parte.</div>
@@ -900,6 +922,9 @@ export function MamitaProfile() {
             <Field label="Fecha de nacimiento" hint="En tu cumpleaños MAMAYS te saluda y te regala 20 monedas 🎂" optional>
               <input type="date" className="field-input" min="1920-01-01" max="2010-12-31" value={f.birth_date ?? ''} onChange={(e) => set('birth_date', e.target.value || null)} /></Field>
             <Field label="Presentación personal"><textarea className="field-input min-h-24" value={f.bio} onChange={(e) => set('bio', e.target.value)} /></Field>
+            <Field label="🎥 Video de presentación (enlace de YouTube, TikTok o Facebook)" hint="Graba un video corto: quién eres, qué cocinas y cómo lo preparas." error={videoValido(f.video_presentacion ?? '') ? undefined : 'Pega el enlace completo de YouTube, TikTok o Facebook (https://…)'}>
+              <input className="field-input" inputMode="url" value={f.video_presentacion ?? ''} onChange={(e) => set('video_presentacion', e.target.value)} placeholder="https://youtu.be/…" data-testid="campo-video" />
+            </Field>
             <Field label="Tu cocina y ambiente"><textarea className="field-input min-h-24" value={f.home_description} onChange={(e) => set('home_description', e.target.value)} /></Field>
             <Field label="Fotos de tu cocina"><ImagePicker images={f.home_photos} onChange={(v) => set('home_photos', v)} kind="home" /></Field>
             <label className="flex items-start gap-3 text-sm">

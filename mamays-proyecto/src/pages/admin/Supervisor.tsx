@@ -13,11 +13,13 @@ import 'leaflet/dist/leaflet.css'
 import {
   BarChart3, Bell, Bike, ChefHat, Coins, Eye, EyeOff, Flag, History, Home, ImageIcon, LayoutGrid, LogOut, Megaphone,
   MessageSquareHeart, Package, Search, Settings, ShieldCheck, Star, Trash2, UserCheck, UserRound, Users, Wallet, X,
+  TriangleAlert,
 } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { useAuth, useToast } from '../../context/AppContext'
 import type {
   AccionAdmin, AdminDatos, AdminPedido, Banner, DestinoBanner, EstadoCuenta, OrderStatus, PedidoDetalle, PremioAdmin, SupComensal, SupMamita, SupPlato, SupResena, SupervisorDatos, AdminRepartidores, RepartidorAdmin,
+  AdminCalificaciones, CalificacionAdmin,
 } from '../../lib/types'
 import { comisionDe, CATEGORIAS, PAGO_MAMAYS, PUNO_CENTER, STATUS_LABEL, ZONAS, ZONA_COORDS } from '../../lib/constants'
 import { ALIADOS, ZONAS as ZONAS_DELIVERY, aliadoPorId, zonaPorId } from '../../lib/delivery'
@@ -25,15 +27,18 @@ import { MapaZonas } from '../../components/DeliveryAliados'
 import { INGREDIENTES, NUTRIENTES } from '../../lib/ingredientes'
 import { fechaHora, primerNombre, soles } from '../../lib/format'
 import { Avatar, Button, DishPhoto, ImagePicker, Loading, Sheet } from '../../components/ui'
+import { VoucherImage } from '../../components/orders'
+import { ReclamosAdmin } from './ReclamosAdmin'
+import { ChipModeracion, Estrellas } from '../../components/reviews'
 import { MamaysLogo } from '../../components/Brand'
-import { Ollitas } from '../../components/Cocina'
+import { Icono, Ollitas } from '../../components/Cocina'
 import { useConfirmar } from '../../components/Confirmar'
 import { AdminPanel } from './AdminPanel'
 import { AdornosColgantes } from '../../components/Navidad'
 import { deliveryAparte } from '../../lib/analitica'
 import { BannerVista } from '../../components/Banners'
 
-type Sec = 'inicio' | 'mamitas' | 'platitos' | 'pedidos' | 'delivery' | 'repartidores' | 'pagos' | 'clientes' | 'monedas' | 'resenas' | 'banners' | 'avisos' | 'reportes' | 'config' | 'historial'
+type Sec = 'inicio' | 'mamitas' | 'platitos' | 'pedidos' | 'delivery' | 'repartidores' | 'pagos' | 'clientes' | 'monedas' | 'reclamos' | 'resenas' | 'banners' | 'avisos' | 'reportes' | 'config' | 'historial'
 const SECCIONES: { k: Sec; t: string; icon: ReactNode; principal?: boolean }[] = [
   { k: 'inicio', t: 'Inicio', icon: <Home size={20} />, principal: true },
   { k: 'mamitas', t: 'Mamitas', icon: <ChefHat size={20} />, principal: true },
@@ -45,6 +50,7 @@ const SECCIONES: { k: Sec; t: string; icon: ReactNode; principal?: boolean }[] =
   { k: 'repartidores', t: 'Repartidores', icon: <UserCheck size={20} /> },
   { k: 'clientes', t: 'Clientes', icon: <Users size={20} /> },
   { k: 'monedas', t: 'Monedas', icon: <Coins size={20} /> },
+  { k: 'reclamos', t: 'Reclamos', icon: <TriangleAlert size={20} /> },
   { k: 'resenas', t: 'Reseñas', icon: <MessageSquareHeart size={20} /> },
   { k: 'banners', t: 'Banners', icon: <ImageIcon size={20} /> },
   { k: 'avisos', t: 'Avisos', icon: <Megaphone size={20} /> },
@@ -273,6 +279,7 @@ export function Supervisor() {
             {sec === 'repartidores' && <Repartidores />}
             {sec === 'clientes' && <Clientes sup={sup} datos={datos} ir={ir} hacer={hacer} confirmar={confirmar} />}
             {sec === 'monedas' && <Monedas sup={sup} hacer={hacer} confirmar={confirmar} />}
+            {sec === 'reclamos' && <ReclamosAdmin abrir={params.get('r') ?? undefined} />}
             {sec === 'resenas' && <Resenas sup={sup} filtroInicial={params.get('f') ?? ''} hacer={hacer} />}
             {sec === 'banners' && <Banners sup={sup} ir={ir} hacer={hacer} confirmar={confirmar} />}
             {sec === 'avisos' && <Avisos sup={sup} hacer={hacer} confirmar={confirmar} />}
@@ -570,6 +577,24 @@ const GRUPOS: { k: string; t: string; s: OrderStatus[] }[] = [
   { k: 'camino', t: 'Listos / en camino', s: ['listo', 'en_camino'] }, { k: 'entregados', t: 'Entregados', s: ['entregado'] }, { k: 'cancelados', t: 'Cancelados', s: ['cancelado', 'rechazado', 'expirado'] },
   { k: 'incidencias', t: '⚠️ Incidencias', s: ['rechazado', 'cancelado'] },
 ]
+/** v7.2 · si el repartidor no marcó la entrega, la administradora cierra el pedido como «Entregado» */
+function MarcarEntregado({ o }: { o: AdminPedido }) {
+  const { toast } = useToast()
+  const [nota, setNota] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [hecho, setHecho] = useState(false)
+  if (hecho) return <p className="mt-3 rounded-xl bg-[#E6F7EE] p-3 text-[13.5px] font-bold text-[#1d6b41]" data-testid="marcado-entregado">✅ Pedido marcado como entregado</p>
+  return (
+    <div className="mt-3 rounded-2xl border border-[#F2C9A0] bg-[#FFF8EF] p-3" data-testid="marcar-entregado">
+      <p className="text-[13.5px] font-extrabold text-tinta">¿El repartidor no marcó la entrega?</p>
+      <p className="text-[12.5px] text-gris">Si confirmaste con el comensal que ya recibió su pedido, ciérralo como «Entregado».</p>
+      <input className="field-input mt-2 text-[13px]" maxLength={200} value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Cómo lo confirmaste (ej. llamé al comensal)" aria-label="Nota" />
+      <button disabled={busy} onClick={async () => { setBusy(true); try { await api.adminMarcarEntregado(o.id, nota); setHecho(true); toast('✅ Pedido marcado como entregado') } catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) } }}
+        className="mt-2 w-full rounded-full bg-[#1D9A5B] py-2.5 text-[14px] font-extrabold text-white disabled:opacity-60" data-testid="boton-marcar-entregado">✅ Marcar como entregado</button>
+    </div>
+  )
+}
+
 function DetallePedido({ o, d }: { o: AdminPedido; d?: PedidoDetalle }) {
   const pago = o.payment_method === 'efectivo' ? 'Efectivo (contra entrega)' : o.payment_method === 'tarjeta' ? 'Tarjeta' : o.payment_method === 'yape' ? 'Yape en línea' : o.payment_method === 'plin_manual' ? 'Plin a MAMAYS con constancia' : 'Yape con constancia'
   const filas: [string, ReactNode][] = [
@@ -595,6 +620,7 @@ function DetallePedido({ o, d }: { o: AdminPedido; d?: PedidoDetalle }) {
       <ol className="mt-1 space-y-1 text-[12.5px] text-gris">{(d?.history ?? []).map((h, i) => <li key={i}>• {new Date(h.at).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })} — {STATUS_LABEL[h.status] ?? h.status}{h.reason ? ` («${h.reason}»)` : ''}</li>)}</ol>
       <h3 className="mt-3 text-[13px] font-extrabold">Incidencias</h3>
       {inc.length ? <ul className="text-[13px] text-[#8f1f1f]">{inc.map((h, i) => <li key={i}>⚠️ {STATUS_LABEL[h.status]}{h.reason ? `: ${h.reason}` : ''}</li>)}</ul> : <p className="text-[13px] text-ok">Sin incidencias</p>}
+      {o.mode === 'delivery' && ['listo', 'en_camino'].includes(o.status) && <MarcarEntregado o={o} />}
     </div>
   )
 }
@@ -888,12 +914,93 @@ function Monedas({ sup, hacer, confirmar }: { sup: SupervisorDatos; hacer: Hacer
 }
 
 /* ------------------------------ 9. RESEÑAS ------------------------------ */
+/* v7.1 · CALIFICACIONES CON APROBACIÓN: pendientes → aprobar / rechazar · promedio de satisfacción */
+function Calificaciones({ hacer }: { hacer: Hacer }) {
+  const { toast } = useToast()
+  const [d, setD] = useState<AdminCalificaciones | null>(null)
+  const [f, setF] = useState<'pendiente' | 'aprobado' | 'rechazado'>('pendiente')
+  const [rechazar, setRechazar] = useState<CalificacionAdmin | null>(null)
+  const [motivo, setMotivo] = useState('')
+  const cargar = useCallback(() => api.adminCalificaciones().then(setD).catch((e) => toast(mensajeError(e), 'error')), [toast])
+  useEffect(() => { cargar() }, [cargar])
+  if (!d) return <Loading />
+  const r = d.resumen
+  const lista = d.items.filter((x) => x.moderacion === f)
+  const maxDist = Math.max(1, ...Object.values(r.distribucion))
+  return (
+    <div className="space-y-3" data-testid="sup-calificaciones">
+      <div className="grid gap-3 md:grid-cols-[1.1fr_1fr]">
+        <Tarjeta titulo="🍲 Promedio de satisfacción" testid="promedio-satisfaccion">
+          <div className="flex items-center gap-4">
+            <div className="text-center">
+              <p className="font-serif text-[44px] font-extrabold leading-none text-tinta" data-testid="promedio-valor">{r.promedio != null ? r.promedio.toFixed(1).replace('.', ',') : '—'}</p>
+              <div className="mt-1"><Estrellas value={r.promedio ?? 0} size={18} /></div>
+              <p className="mt-1 text-[12px] text-gris">de {r.aprobadas} {r.aprobadas === 1 ? 'calificación aprobada' : 'calificaciones aprobadas'}</p>
+            </div>
+            <ul className="min-w-0 flex-1 space-y-1" aria-label="Calificaciones por ollitas">
+              {[5, 4, 3, 2, 1].map((k) => (
+                <li key={k} className="flex items-center gap-2 text-[12.5px]">
+                  <span className="flex w-9 shrink-0 items-center gap-0.5 font-bold text-cafe">{k} <Icono tipo="olla" frac={1} size={13} /></span>
+                  <span className="h-2.5 flex-1 overflow-hidden rounded-full bg-crema-200"><span className="block h-full rounded-full bg-[#F5B301]" style={{ width: `${(r.distribucion[String(k)] ?? 0) / maxDist * 100}%` }} /></span>
+                  <span className="w-6 shrink-0 text-right font-bold text-gris">{r.distribucion[String(k)] ?? 0}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <p className="mt-2 text-[12px] text-gris">Se calcula solo con las calificaciones aprobadas.</p>
+        </Tarjeta>
+        <div className="grid grid-cols-3 gap-2">
+          <Kpi emoji="⏳" label="Pendientes" valor={String(r.pendientes)} nota="por revisar" alerta={r.pendientes > 0} onClick={() => setF('pendiente')} testid="kpi-cal-pendientes" />
+          <Kpi emoji="✅" label="Aprobadas" valor={String(r.aprobadas)} nota="publicadas" onClick={() => setF('aprobado')} />
+          <Kpi emoji="❌" label="Rechazadas" valor={String(r.rechazadas)} nota="no publicadas" onClick={() => setF('rechazado')} />
+        </div>
+      </div>
+      <Chips label="Estado de las calificaciones" valor={f} onChange={setF} opciones={[{ k: 'pendiente', t: `⏳ Pendientes de aprobación (${d.items.filter((x) => x.moderacion === 'pendiente').length})` }, { k: 'aprobado', t: '✅ Aprobadas' }, { k: 'rechazado', t: '❌ Rechazadas' }]} />
+      {lista.length === 0 ? <Vacio texto={f === 'pendiente' ? 'No hay calificaciones por revisar ✓' : 'Nada por aquí todavía.'} /> : (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {lista.slice(0, 60).map((x) => (
+            <article key={x.id} className={`rounded-[22px] border bg-white p-4 ${x.moderacion === 'pendiente' ? 'border-[#F5C26B]' : 'border-borde'}`} data-testid="tarjeta-calificacion">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 text-[13px] leading-snug">
+                  <b className="text-tinta">{x.author_name}</b> → {x.kind === 'mamita' ? `pedido de ${x.mamita_name}` : `${x.dish_name ?? 'platito'} de ${x.mamita_name}`}
+                  <span className="block text-[12px] text-gris">{x.order_code ? <b className="font-mono">{x.order_code}</b> : 'Comentario en un platito'} · {fechaHora(x.created_at)}</span>
+                </div>
+                <ChipModeracion estado={x.moderacion} />
+              </div>
+              {x.rating != null && <div className="mt-2"><Estrellas value={x.rating} size={20} /></div>}
+              <p className="mt-1 text-[14.5px]">{x.body ? `“${x.body}”` : <span className="text-gris">(sin comentario)</span>}</p>
+              {x.platos.length > 0 && <ul className="mt-2 space-y-0.5 rounded-xl bg-crema-200 px-3 py-2 text-[12.5px]">{x.platos.map((p, i) => <li key={i}>🍴 {p.dish_name}: <b>{p.rating} {p.rating === 1 ? 'tenedor' : 'tenedores'}</b>{p.body ? ` · “${p.body}”` : ''}</li>)}</ul>}
+              {x.moderacion === 'rechazado' && x.motivo_rechazo && <p className="mt-2 text-[12.5px] text-[#a32020]">Motivo: {x.motivo_rechazo}</p>}
+              {x.moderado_at && <p className="mt-1 text-[12px] text-gris">Revisado: {fechaHora(x.moderado_at)}</p>}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {x.moderacion !== 'aprobado' && <Button full={false} onClick={() => hacer(() => api.adminModerarResena(x.id, 'aprobar'), '✅ Calificación aprobada y publicada').then(cargar)} data-testid="aprobar-calificacion">✅ Aprobar</Button>}
+                {x.moderacion !== 'rechazado' && <Button full={false} variant="secondary" onClick={() => { setMotivo(''); setRechazar(x) }} data-testid="rechazar-calificacion">❌ Rechazar</Button>}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      <Sheet open={!!rechazar} onClose={() => setRechazar(null)} title="Rechazar calificación">
+        {rechazar && (
+          <div className="space-y-3" data-testid="hoja-rechazo">
+            <p className="text-[14px]">El comentario de <b>{rechazar.author_name}</b> no se publicará y no contará en el promedio. Le avisaremos el motivo.</p>
+            <textarea className="field-input min-h-20" maxLength={200} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Motivo (ej. contiene insultos o datos personales)" aria-label="Motivo del rechazo" data-testid="motivo-rechazo" />
+            <Button variant="danger" onClick={() => { const x = rechazar; setRechazar(null); hacer(() => api.adminModerarResena(x.id, 'rechazar', motivo), 'Calificación rechazada').then(cargar) }} data-testid="confirmar-rechazo">Sí, rechazar</Button>
+          </div>
+        )}
+      </Sheet>
+    </div>
+  )
+}
+
 function Resenas({ sup, filtroInicial, hacer }: { sup: SupervisorDatos; filtroInicial: string; hacer: Hacer }) {
   type F = 'reportadas' | 'todas' | 'negativas' | 'ocultas'
   const [f, setF] = useState<F>((['reportadas', 'negativas', 'ocultas'].includes(filtroInicial) ? filtroInicial : sup.resenas.some((r) => r.reportada) ? 'reportadas' : 'todas') as F)
   const lista = sup.resenas.filter((r) => f === 'todas' || (f === 'reportadas' ? r.reportada : f === 'ocultas' ? r.oculta : r.rating != null && r.rating <= 2))
   return (
     <div className="space-y-3" data-testid="sup-resenas">
+      <Calificaciones hacer={hacer} />
+      <h3 className="pt-3 text-[15px] font-extrabold text-tinta">Reseñas publicadas y reportes</h3>
       <Chips label="Filtrar reseñas" valor={f} onChange={setF} opciones={[{ k: 'reportadas', t: `⚠️ Reportadas (${sup.resenas.filter((r) => r.reportada).length})` }, { k: 'todas', t: 'Todas' },
         { k: 'negativas', t: 'Con 1–2 ollitas' }, { k: 'ocultas', t: `Ocultas (${sup.resenas.filter((r) => r.oculta).length})` }]} />
       <p className="text-[12.5px] text-gris">Las opiniones negativas no se borran solas: aquí se revisan. Ocultar solo si son inapropiadas.</p>
@@ -981,6 +1088,9 @@ function Avisos({ sup, hacer, confirmar }: { sup: SupervisorDatos; hacer: Hacer;
   const enviados = sup.log.filter((l) => l.accion === 'aviso_enviar').slice(0, 8)
   return (
     <div className="grid gap-4 lg:grid-cols-2" data-testid="sup-avisos">
+      <Tarjeta titulo="⏰ Alerta de las 11:30 a. m." testid="alerta-1130-admin" className="lg:col-span-2">
+        <p className="text-[14px] text-cafe">Todos los días, <b>exactamente a las 11:30 a. m.</b>, MAMAYS muestra sola la alerta <b>«¡Revisa tus pedidos!»</b> a las <b>mamitas</b> y a los <b>comensales</b>, con vibración y la voz leyéndola automáticamente. A la mamita le pregunta si <b>sigue recibiendo pedidos o cierra por hoy</b>. No le llega a la administradora ni a los repartidores, y no aparece a otra hora.</p>
+      </Tarjeta>
       <Tarjeta titulo="🔔 Enviar aviso">
         <Chips label="Para quién" valor={publico} onChange={setPublico} opciones={[{ k: 'comensal', t: '👤 Clientes' }, { k: 'mamita', t: '👩‍🍳 Mamitas' }, { k: 'todos', t: 'Todos' }]} />
         <div className="mt-3 space-y-2">
@@ -1082,6 +1192,7 @@ function Repartidores() {
   const [d, setD] = useState<AdminRepartidores | null>(null)
   const [suspender, setSuspender] = useState<RepartidorAdmin | null>(null)
   const [nota, setNota] = useState('')
+  const [foto, setFoto] = useState<string | null>(null)
   const cargar = useCallback(() => api.adminRepartidores().then(setD).catch((e) => toast(mensajeError(e), 'error')), [toast])
   useEffect(() => { cargar(); const t = setInterval(cargar, 20000); return () => clearInterval(t) }, [cargar])
   const estado = async (r: RepartidorAdmin, e: 'activa' | 'suspendida', n = '') => {
@@ -1134,6 +1245,29 @@ function Repartidores() {
           </ul>
         )}
       </Tarjeta>
+      {/* v7.1 · registro de fotos de evidencia de las entregas (fecha y hora) */}
+      <Tarjeta titulo="📸 Registro de fotos de entrega">
+        {!(d.fotos_entrega ?? []).length ? <Vacio texto="Aún no hay fotos de entrega." /> : (
+          <ul className="space-y-2" data-testid="registro-fotos-entrega">
+            {(d.fotos_entrega ?? []).map((x) => {
+              const f = new Date(x.foto_at)
+              return (
+                <li key={x.id} className="flex items-center gap-3 rounded-2xl bg-crema-200 p-3" data-testid="foto-registro">
+                  <span className="text-[24px]">📸</span>
+                  <div className="min-w-0 flex-1 text-[13px] leading-snug">
+                    <b className="font-mono">{x.code}</b> · {x.repartidor} ({aliadoPorId(x.aliado)?.nombre ?? x.aliado})
+                    <span className="block font-bold text-tinta" data-testid="foto-registro-fecha">{f.toLocaleDateString('es-PE', { timeZone: 'America/Lima', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })} · {f.toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit' })}</span>
+                    <span className="block text-gris">{x.mamita} → {primerNombre(x.comensal)}{x.direccion ? ` · ${x.direccion}` : ''}</span>
+                    <span className="block text-[12px] text-gris">{x.entrega_mamita_at ? '✓ Mamá confirmó' : '… mamá sin confirmar'} · {x.recibido_comensal_at ? '✓ Comensal confirmó' : '… comensal sin confirmar'}</span>
+                  </div>
+                  <button onClick={() => setFoto(x.foto)} className="shrink-0 rounded-full bg-white px-3 py-1.5 text-[12px] font-bold text-guinda shadow-sm" data-testid="ver-foto-registro">Ver foto</button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Tarjeta>
+      <Sheet open={!!foto} onClose={() => setFoto(null)} title="Foto de entrega">{foto && <VoucherImage ref_={foto} />}</Sheet>
       <Sheet open={!!suspender} onClose={() => setSuspender(null)} title="Suspender repartidor">
         <p className="text-sm text-gris">Escribe el motivo (lo verá el repartidor).</p>
         <textarea className="field-input mt-3 min-h-20" value={nota} onChange={(e) => setNota(e.target.value)} />

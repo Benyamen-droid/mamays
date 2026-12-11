@@ -140,7 +140,7 @@ export function MapView({ mamitas, dishes = [], favs = [], onSelect, onSelectDis
         </div>
       )}
       <div className="relative">
-        <div ref={el} style={{ height }} className="isolate relative z-0 w-full overflow-hidden rounded-[20px] border border-borde" role="region" aria-label="Mapa de mamitas y platos" data-modo={modo} />
+        <div ref={el} style={{ height }} data-mapa-pc className="isolate relative z-0 w-full overflow-hidden rounded-[20px] border border-borde" role="region" aria-label="Mapa de mamitas y platos" data-modo={modo} />
         {vacioFav && <div className="pointer-events-none absolute inset-x-6 top-1/2 z-[5] -translate-y-1/2 rounded-2xl bg-white/95 p-3 text-center text-sm text-cafe shadow">Aún no tienes favoritos. Toca el ❤️ de un plato para verlo aquí.</div>}
       </div>
     </div>

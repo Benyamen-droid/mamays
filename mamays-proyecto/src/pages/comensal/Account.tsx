@@ -1,24 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ChefHat, ChevronRight, CookingPot, DoorOpen, Lock, MapPin, Phone, ReceiptText, RotateCcw, Store, Trophy, Truck, Users, UtensilsCrossed , Trash2 } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { useAuth, useCart, useToast } from '../../context/AppContext'
 import { mensajeCerrado, useCierre } from '../../context/Cierre'
 import { Ollitas, Tenedores } from '../../components/Cocina'
 import { ACTIVE_STATUSES, ALERGENOS, PAYMENT_LABEL, STATUS_LABEL, ZONAS, ZONA_COORDS } from '../../lib/constants'
-import type { DishView, MamitaPublic, Order, Reputacion } from '../../lib/types'
+import type { DishView, MamitaPublic, Order, Reclamo, Reputacion, Review } from '../../lib/types'
+import { BotonReportar } from './Reclamos'
 import { celularValido, fechaHora, soles } from '../../lib/format'
 import { AvisoSalida, OrderItems, OrderTimeline, OrderTotals, PasosPedido, StatusBadge } from '../../components/orders'
 import { CREDITS, photoPage } from '../../data/realPhotos'
 import { Avatar, Button, Card, CheckGrid, DishPhoto, EmptyState, Field, ImagePicker, Loading, PageTitle, Screen, Sheet } from '../../components/ui'
-import { StarsInput, StarsRow } from '../../components/reviews'
+import { ChipModeracion, Estrellas, EstrellasInput, StarsInput } from '../../components/reviews'
 import { PerfilResumen } from './PerfilResumen'
 import { RouteCard } from '../../components/RouteCard'
 import { SeguimientoDelivery } from '../../components/SeguimientoDelivery'
 import { RegistroAvisos } from '../../components/RegistroAvisos'
 import { AdornosColgantes } from '../../components/Navidad'
-import { PagoDeliveryAliado, deliveryDirecto } from '../../components/PagoDelivery'
+import { deliveryDirecto } from '../../components/PagoDelivery'
 import { SeguimientoReparto } from '../../components/SeguimientoReparto'
+import { ChipConfirmaciones, ConfirmarRecibido, EnviarPagoDelivery, EntregaConfirmada } from '../../components/EntregaReparto'
 import { enlaceMaps } from '../../components/RutaReparto'
 import type { LatLng } from '../../lib/route'
 
@@ -38,7 +40,7 @@ export function MyOrders() {
       ) : (
         <>
           {active.length > 0 && <h2 className="mb-2 text-sm font-extrabold text-guinda">EN CURSO</h2>}
-          <div className="space-y-3">{active.map((o) => <OrderRow key={o.id} o={o} highlight />)}</div>
+          <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0">{active.map((o) => <OrderRow key={o.id} o={o} highlight />)}</div>
           {past.length > 0 && <div className="mt-6"><HistorialPedidos orders={past} /></div>}
         </>
       )}
@@ -53,6 +55,9 @@ export function HistorialPedidos({ orders }: { orders: Order[] }) {
   const [cuantos, setCuantos] = useState(12)
   const [quitar, setQuitar] = useState<Order | null>(null)
   const [ocultos, setOcultos] = useState<string[]>([])
+  // v7.1 · reportes ya enviados (para mostrar su estado debajo del pedido)
+  const [reclamos, setReclamos] = useState<Reclamo[]>([])
+  useEffect(() => { api.misReclamos().then(setReclamos).catch(() => {}) }, [])
   const cart = useCart()
   const cierre = useCierre()
   const nav = useNavigate()
@@ -85,10 +90,10 @@ export function HistorialPedidos({ orders }: { orders: Order[] }) {
         ))}
       </div>
       {lista.length === 0 ? <p className="rounded-2xl bg-crema-200 p-4 text-center text-sm text-gris">No hay pedidos con este filtro.</p> : (
-        <div className="space-y-3">
+        <div className="space-y-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-4 lg:space-y-0">
           {lista.slice(0, cuantos).map((o) => (
             <div key={o.id} className="relative">
-              <OrderRow o={o} />
+              <OrderRow o={o} conBorrar />
               <button onClick={() => setQuitar(o)} aria-label={`Eliminar ${o.code} de mi historial`} data-testid="eliminar-historial"
                 className="absolute right-2 top-2 z-10 grid h-8 w-8 place-items-center rounded-full bg-white/90 text-gris shadow-sm hover:text-[#a32020]"><Trash2 size={15} /></button>
               {o.status === 'entregado' && (
@@ -97,6 +102,7 @@ export function HistorialPedidos({ orders }: { orders: Order[] }) {
                   {cierre.abierto ? <><RotateCcw size={13} /> Volver a pedir</> : <><Lock size={13} /> Volver a pedir mañana</>}
                 </button>
               )}
+              <BotonReportar o={o} reclamo={reclamos.find((r) => r.order_id === o.id)} />
             </div>
           ))}
           {lista.length > cuantos && <Button variant="secondary" onClick={() => setCuantos(cuantos + 12)}>Ver {Math.min(12, lista.length - cuantos)} pedidos más</Button>}
@@ -177,15 +183,16 @@ function MiReputacion({ id }: { id: string }) {
 }
 
 
-function OrderRow({ o, highlight }: { o: Order; highlight?: boolean }) {
+function OrderRow({ o, highlight, conBorrar }: { o: Order; highlight?: boolean; /** deja lugar al botón de borrar (arriba a la derecha) */ conBorrar?: boolean }) {
   return (
     <Link to={`/comensal/pedidos/${o.id}`} className={`block rounded-[20px] border p-4 ${highlight ? 'border-guinda/40 bg-white shadow-[0_8px_24px_-14px_rgb(216_0_98/0.6)]' : 'border-borde bg-white'}`}>
-      <div className="flex items-center justify-between">
+      <div className={`flex items-center justify-between gap-2 ${conBorrar ? 'pr-9' : ''}`}>
         <span className="font-mono text-xs font-bold text-gris">{o.code}</span>
         <StatusBadge s={o.status} />
       </div>
       <div className="mt-2 font-bold">{o.items.map((i) => `${i.qty} × ${i.dish_name}`).join(', ')}</div>
       <div className="mt-0.5 text-xs text-gris">{o.mamita_name} · {fechaHora(o.created_at)}</div>
+      {o.status === 'entregado' && o.repartidor_nombre && <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-cafe" data-testid="entregado-por">🛵 Entregado por {o.repartidor_nombre}{o.entrega_mamita_at ? ' · confirmado por la mamita' : ''} <ChipConfirmaciones o={o} /></div>}
       <AvisoSalida o={o} compacto />
       <div className="mt-2 flex items-center justify-between">
         <span className="text-sm font-semibold">{highlight ? STATUS_LABEL[o.status] : soles(o.total)}</span>
@@ -217,6 +224,10 @@ export function OrderDetail() {
     if (!mamitaId) return
     api.getMamita(mamitaId).then((m) => m && m.lat != null && m.lng != null && setMamitaPos({ lat: m.lat, lng: m.lng })).catch(() => {})
   }, [mamitaId])
+  // v7.1 · la calificación que dejé, con su estado de aprobación
+  const [miCal, setMiCal] = useState<Review | null>(null)
+  const calificado = !!o?.rating
+  useEffect(() => { if (calificado && id) api.miCalificacion(id).then(setMiCal).catch(() => {}) }, [calificado, id, o?.rating])
 
   if (o === undefined) return <Screen><Loading /></Screen>
   if (!o) return <Screen><EmptyState icon={<ReceiptText />} title="Pedido no encontrado" text="" /></Screen>
@@ -229,7 +240,7 @@ export function OrderDetail() {
   }
   const platos = [...new Map(o.items.filter((i) => i.dish_id).map((i) => [i.dish_id, i])).values()]
   async function rate() {
-    if (!stars) return toast('Califica a la mamita (de 1 a 5 estrellas)', 'error')
+    if (!stars) return toast('Califica a la mamita (de 1 a 5 ollitas)', 'error')
     const faltan = platos.filter((p) => !dishRates[p.dish_id]?.rating)
     if (faltan.length) return toast(`Califica también: ${faltan.map((p) => p.dish_name).join(', ')}`, 'error')
     setBusy(true)
@@ -238,7 +249,7 @@ export function OrderDetail() {
         mamita: { rating: stars, body: review },
         dishes: platos.map((p) => ({ dish_id: p.dish_id, rating: dishRates[p.dish_id].rating, body: dishRates[p.dish_id].body ?? '' })),
       })
-      toast('¡Gracias por tu calificación!'); load()
+      toast('¡Gracias! Tu comentario quedó pendiente de aprobación ⏳'); load()
     } catch (e) { toast(mensajeError(e), 'error') } finally { setBusy(false) }
   }
 
@@ -267,7 +278,10 @@ export function OrderDetail() {
 
       <AvisoSalida o={o} />
       {/* v7.0 · repartidor aliado: mismo estado y ruta que ven la mamá y el repartidor */}
-      {o.mode === 'delivery' && o.delivery_aliado && ['listo', 'en_camino'].includes(o.status) && <SeguimientoReparto o={o} cocina={mamitaPos} />}
+      {o.mode === 'delivery' && o.delivery_aliado && (o.status === 'listo' || (o.status === 'en_camino' && o.repartidor_id)) && <SeguimientoReparto o={o} cocina={mamitaPos} />}
+      {/* v7.1 · «Ya me entregaron el pedido» y las tres confirmaciones de la entrega */}
+      <ConfirmarRecibido o={o} onListo={load} />
+      <EntregaConfirmada o={o} rol="comensal" />
       {/* v7.0 · comer en casa: «Listo, te esperamos» con «Cómo llegar» (la dirección exacta solo con pedido pagado y aceptado) */}
       {o.mode === 'en_casa' && o.status === 'listo' && (
         <div className="mt-4 rounded-[22px] bg-[#E6F7EE] p-4 text-center" data-testid="listo-te-esperamos">
@@ -277,7 +291,7 @@ export function OrderDetail() {
             className="mt-3 flex min-h-[54px] items-center justify-center gap-2 rounded-[18px] bg-[#1A73E8] text-[17px] font-extrabold text-white" data-testid="como-llegar">📍 Cómo llegar</a>
         </div>
       )}
-      {o.mode === 'delivery' && ACTIVE_STATUSES.includes(o.status) && o.status !== 'reservado' && (
+      {o.mode === 'delivery' && ACTIVE_STATUSES.includes(o.status) && o.status !== 'reservado' && !(o.repartidor_id && o.status === 'en_camino') && (
         <SeguimientoDelivery o={o} cocina={mamitaPos}
           destino={o.delivery_lat != null && o.delivery_lng != null ? { lat: o.delivery_lat, lng: o.delivery_lng } : zonaMia}
           destinoAprox={o.delivery_lat == null} />
@@ -296,7 +310,8 @@ export function OrderDetail() {
         ) : null
       )}
 
-      {deliveryDirecto(o) && !['entregado', 'cancelado', 'expirado', 'rechazado'].includes(o.status) && <div className="mt-4"><PagoDeliveryAliado pedidos={[o]} /></div>}
+      {/* v7.1 · el delivery se le paga directo al repartidor y se le envía la constancia */}
+      {deliveryDirecto(o) && <EnviarPagoDelivery o={o} onListo={load} />}
       <Card className="mt-4">
         <OrderItems o={o} />
         <div className="mt-3"><OrderTotals o={o} /></div>
@@ -332,17 +347,23 @@ export function OrderDetail() {
       {o.status === 'entregado' && (
         <Card tone="crema" className="mt-4">
           {o.rating ? (
-            <div className="text-sm"><b>Tu calificación a la mamita:</b> <StarsRow n={o.rating} />{o.review && <p className="mt-1 text-gris">“{o.review}”</p>}
-              <p className="mt-2 text-xs text-gris">Tus calificaciones de los platos aparecen en su sección de comentarios.</p></div>
+            <div className="text-sm" data-testid="mi-calificacion">
+              <div className="flex flex-wrap items-center justify-between gap-2"><b className="text-[15px]">Tu calificación</b><ChipModeracion estado={miCal?.moderacion} /></div>
+              <div className="mt-1.5"><Estrellas value={o.rating} size={22} /></div>
+              {o.review && <p className="mt-1.5 rounded-2xl bg-white px-3 py-2 text-[14px] text-cafe" data-testid="mi-comentario">“{o.review}”</p>}
+              <p className="mt-2 text-[12.5px] text-gris">{miCal?.moderacion === 'pendiente' ? 'La administradora de MAMAYS revisará tu comentario antes de publicarlo.'
+                : miCal?.moderacion === 'rechazado' ? `No se publicó: ${miCal.motivo_rechazo}` : 'Tu comentario ya se ve en MAMAYS. ¡Gracias por compartir tu experiencia!'}</p>
+            </div>
           ) : (
-            <>
-              <div className="font-serif text-xl font-bold">¿Qué tal estuvo?</div>
-              <p className="text-xs text-gris">Tu opinión ayuda a otros comensales y a la mamita.</p>
+            <div data-testid="calificar-pedido">
+              <div className="font-serif text-xl font-bold">¿Qué tal estuvo tu pedido?</div>
+              <p className="text-xs text-gris">Tu opinión ayuda a otros comensales, a la mamita y a mejorar MAMAYS.</p>
               <div className="mt-3 rounded-2xl bg-white p-3">
-                <div className="text-sm font-bold">La mamita · {o.mamita_name}</div>
-                <p className="text-[11px] text-gris">Atención, puntualidad, trato</p>
-                <div className="mt-1"><StarsInput value={stars} onChange={setStars} label="Calificación de la mamita" /></div>
-                <textarea className="field-input mt-2 min-h-16 text-sm" placeholder="Cuéntale a la mamita (opcional)" value={review} onChange={(e) => setReview(e.target.value)} maxLength={400} />
+                <div className="text-sm font-bold">🍲 Califica tu pedido · {o.mamita_name}</div>
+                <p className="text-[11px] text-gris">Sabor, atención, puntualidad y trato</p>
+                <div className="mt-1"><EstrellasInput value={stars} onChange={setStars} label="Calificación del pedido de 1 a 5 ollitas" /></div>
+                <label className="mt-2 block text-[13px] font-bold" htmlFor="comentario-pedido">Cuéntanos tu experiencia</label>
+                <textarea id="comentario-pedido" className="field-input mt-1 min-h-20 text-sm" placeholder="Escribe un comentario sobre tu experiencia (opcional)" value={review} onChange={(e) => setReview(e.target.value)} maxLength={400} data-testid="comentario-pedido" />
               </div>
               {platos.map((p) => (
                 <div key={p.dish_id} className="mt-3 rounded-2xl bg-white p-3">
@@ -357,8 +378,8 @@ export function OrderDetail() {
                     value={dishRates[p.dish_id]?.body ?? ''} onChange={(e) => setDishRates((x) => ({ ...x, [p.dish_id]: { rating: x[p.dish_id]?.rating ?? 0, body: e.target.value } }))} />
                 </div>
               ))}
-              <Button className="mt-3" onClick={rate} loading={busy}>Enviar calificación</Button>
-            </>
+              <Button className="mt-3" onClick={rate} loading={busy} data-testid="enviar-calificacion">Enviar calificación</Button>
+            </div>
           )}
         </Card>
       )}
@@ -385,6 +406,14 @@ export function ComensalProfile() {
   const [tab, setTab] = useState<'resumen' | 'datos'>('resumen')
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
   const irA = (id: string) => { setTab('datos'); setTimeout(() => document.getElementById(`perfil-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80) }
+  // v7.4 · desde el menú ☰: /comensal/perfil?ir=datos | preferencias | alergias | direccion
+  const [params, setParams] = useSearchParams()
+  const ir = params.get('ir')
+  useEffect(() => {
+    if (!ir) return
+    if (ir === 'datos') { setTab('datos'); window.scrollTo({ top: 0 }) } else irA(ir)
+    setParams({}, { replace: true })
+  }, [ir]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save() {
     if (!celularValido(f.phone)) return toast('Celular no válido', 'error')
@@ -406,7 +435,7 @@ export function ComensalProfile() {
             <p className="truncate text-[13.5px] text-white/90">Qué bueno verte por aquí ❤️</p></div>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2.5" data-testid="menu-perfil">
+      <div className="grid grid-cols-3 gap-2.5 lg:hidden" data-testid="menu-perfil">
         {([['🧾', 'Mis pedidos', () => nav('/comensal/pedidos')], ['❤️', 'Mis favoritos', () => nav('/comensal/favoritos')], ['🪙', 'Mis monedas', () => nav('/comensal/monedas')],
           ['👤', 'Mis datos', () => setTab('datos')], ['🍲', 'Mis preferencias', () => irA('preferencias')], ['🛡️', 'Mis alergias', () => irA('alergias')]] as const).map(([e, l, go]) => (
           <button key={l} onClick={go} className="tarjeta flex flex-col items-center gap-1.5 px-1 py-3.5 text-center">
@@ -415,12 +444,12 @@ export function ComensalProfile() {
           </button>
         ))}
       </div>
-      <Link to="/comensal/mensajes" className="tarjeta mt-2.5 flex items-center gap-3 p-3">
+      <Link to="/comensal/mensajes" className="tarjeta mt-2.5 flex items-center gap-3 p-3 lg:hidden">
         <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>💬</span>
         <span className="flex-1"><b className="block text-[14.5px] text-tinta">Mis mensajes</b><span className="text-[12px] text-gris">Tus charlas con las mamitas</span></span>
         <ChevronRight size={18} className="text-gris" />
       </Link>
-      <Link to="/comensal/eventos" className="tarjeta mt-2.5 flex items-center gap-3 p-3">
+      <Link to="/comensal/eventos" className="tarjeta mt-2.5 flex items-center gap-3 p-3 lg:hidden">
         <span className="grid h-11 w-11 place-items-center rounded-2xl bg-guinda-50 text-[22px]" aria-hidden>🎉</span>
         <span className="flex-1"><b className="block text-[14.5px] text-tinta">Mis eventos</b><span className="text-[12px] text-gris">Cumpleaños, reuniones y graduaciones</span></span>
         <ChevronRight size={18} className="text-gris" />
@@ -436,7 +465,12 @@ export function ComensalProfile() {
             className={`rounded-full py-2.5 text-sm font-extrabold transition ${tab === k ? 'bg-guinda text-white' : 'text-gris'}`}>{l}</button>
         ))}
       </div>
-      {tab === 'resumen' ? <><PerfilResumen profile={profile!} /><MiReputacion id={profile!.id} /></> : (
+      {tab === 'resumen' ? <><PerfilResumen profile={profile!} /><MiReputacion id={profile!.id} />
+        <Link to="/comensal/ayuda" className="tarjeta mt-4 flex min-h-[68px] items-center gap-3 p-4" data-testid="ir-ayuda-soporte">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-guinda-50 text-[22px]">🛟</span>
+          <span className="flex-1"><span className="block text-[17px] font-extrabold text-tinta">Ayuda y soporte</span><span className="text-[13px] text-gris">📄 Política de atención de reclamos</span></span>
+          <ChevronRight size={20} className="text-gris" />
+        </Link></> : (
       <div className="space-y-4">
         <Field label="Foto de perfil" optional><ImagePicker images={f.avatar_url ? [f.avatar_url] : []} onChange={(v) => set('avatar_url', v[0] ?? '')} max={1} kind="avatar" label="Subir foto" /></Field>
         <Field label="Nombres y apellidos"><input className="field-input" value={f.full_name} onChange={(e) => set('full_name', e.target.value)} /></Field>

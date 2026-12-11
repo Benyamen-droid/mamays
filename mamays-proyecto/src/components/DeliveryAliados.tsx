@@ -6,13 +6,23 @@ import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Check, LocateFixed, MapPin, Phone } from 'lucide-react'
-import { capaBase } from '../lib/mapaBase'
+import { capaBase, modoMapa } from '../lib/mapaBase'
 import { ALIADOS, CENTRO_PUNO, POLIGONOS, ZONAS, aliadoAtiendeAhora, zonaDe, zonaPorId, type AliadoId, type ZonaId } from '../lib/delivery'
 import { soles } from '../lib/format'
 import type { LatLng } from '../lib/route'
 
+/** v7.3 · dónde va la etiqueta de cada tramo (en el medio de su franja) */
+const ETIQUETAS: Partial<Record<ZonaId, [number, number]>> = {
+  naranja: [-15.8392, -70.0248], verde: [-15.8505, -70.0262], azul: [-15.8590, -70.0232], amarilla: [-15.8715, -70.0228],
+}
+const precioTramo = (z: ZonaId) => {
+  const ps = ALIADOS.map((a) => a.tarifas[z]).filter((x): x is number => x != null)
+  const mn = Math.min(...ps), mx = Math.max(...ps)
+  return mn === mx ? `S/ ${mn}` : `S/ ${mn}–${mx}`
+}
+
 /** Mapa de zonificación de los aliados (Naranja, Verde, Azul, Amarilla) con el punto de entrega */
-export function MapaZonas({ punto, onPunto, alto = 260 }: { punto: LatLng | null; onPunto?: (p: LatLng) => void; alto?: number }) {
+export function MapaZonas({ punto, onPunto, alto = 300 }: { punto: LatLng | null; onPunto?: (p: LatLng) => void; alto?: number }) {
   const el = useRef<HTMLDivElement>(null)
   const mapa = useRef<L.Map | null>(null)
   const marca = useRef<L.Marker | null>(null)
@@ -23,9 +33,18 @@ export function MapaZonas({ punto, onPunto, alto = 260 }: { punto: LatLng | null
     const m = L.map(el.current, { zoomControl: true, attributionControl: true, zoomAnimation: false, markerZoomAnimation: false, fadeAnimation: false }).setView(CENTRO_PUNO, 13)
     capaBase(m, { maxZoom: 18 })
     // de afuera hacia adentro, para que las zonas del centro queden encima
+    // v7.3: con la foto satelital las zonas van más transparentes y con borde blanco, para que se vean las calles
+    const sat = modoMapa() === 'satelite'
     for (const id of ['amarilla', 'azul', 'verde', 'naranja'] as const) {
       const z = zonaPorId(id)!
-      L.polygon(POLIGONOS[id], { color: z.borde, weight: 2, fillColor: z.color, fillOpacity: 0.42, interactive: false }).addTo(m)
+      L.polygon(POLIGONOS[id], { color: '#ffffff', weight: 5, opacity: 0.55, fill: false, interactive: false }).addTo(m)
+      L.polygon(POLIGONOS[id], { color: z.borde, weight: 3, fillColor: z.color, fillOpacity: sat ? 0.3 : 0.36, interactive: false, className: `zona-${id}` }).addTo(m)
+    }
+    // etiqueta de cada tramo, con su precio, en su franja (hacia el sur del centro)
+    for (const [id, pos] of Object.entries(ETIQUETAS)) {
+      const z = zonaPorId(id)!, precios = precioTramo(id as ZonaId)
+      L.marker(pos, { opacity: 0, interactive: false, keyboard: false }).addTo(m)
+        .bindTooltip(`<span style="--zb:${z.borde}">${z.tramo.split(' · ')[0]} · ${z.nombre.replace('Zona ', '')}<br><b>${precios}</b></span>`, { permanent: true, direction: 'center', className: 'zona-etq' })
     }
     m.on('click', (e: L.LeafletMouseEvent) => cb.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }))
     mapa.current = m
@@ -92,7 +111,7 @@ export function DeliveryAliados({ punto, onPunto, onGps, gpsBusy, valor, onCambi
         <MapaZonas punto={punto} onPunto={(p) => onPunto(p)} />
         <p className="mt-1.5 text-[11.5px] text-gris">Toca el mapa o arrastra la casita 🏠 hasta tu puerta. Los colores son las zonas de los aliados de delivery.</p>
         <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Leyenda de zonas">
-          {ZONAS.slice(0, 4).map((z) => <span key={z.id} className="inline-flex items-center gap-1 rounded-full bg-crema px-2 py-0.5 text-[11px] font-semibold"><span className="h-2.5 w-2.5 rounded-full" style={{ background: z.color, boxShadow: `inset 0 0 0 1.5px ${z.borde}` }} />{z.nombre.replace('Zona ', '')}</span>)}
+          {ZONAS.slice(0, 4).map((z) => <span key={z.id} className="inline-flex items-center gap-1 rounded-full bg-crema px-2 py-0.5 text-[11px] font-semibold" data-testid="leyenda-zona"><span className="h-2.5 w-2.5 rounded-full" style={{ background: z.color, boxShadow: `inset 0 0 0 1.5px ${z.borde}` }} />{z.tramo.split(' · ')[0]} · {z.nombre.replace('Zona ', '')} · <b>{precioTramo(z.id)}</b></span>)}
         </div>
       </div>
 

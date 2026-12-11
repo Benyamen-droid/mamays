@@ -32,7 +32,7 @@ export function OrderTimeline({ order }: { order: Order }) {
   const at = (s: OrderStatus) => order.history.find((h) => h.status === s)?.at
   const pasos: Paso[] = timelineSteps(m).flatMap((s): Paso[] => {
     const base: Paso = { key: s, etapa: s === 'listo' && m === 'en_casa' ? 'mesa' : (s as Etapa), at: at(s),
-      titulo: s === 'enviado' ? 'Pedido enviado · esperando revisión' : statusLabel(s, m), texto: TEXTO_PASO[s]?.(m) ?? '' }
+      titulo: s === 'enviado' ? 'Pedido recibido' : statusLabel(s, m), texto: TEXTO_PASO[s]?.(m) ?? '' }
     if (s === 'en_camino') return [base, { key: 'llegada', etapa: 'llegada', titulo: '¡Llegó a tu dirección!', texto: 'Sal a recibir tu almuerzo 🍲', at: order.llegada_at ?? undefined }]
     return [base]
   })
@@ -149,14 +149,20 @@ export function ReservaCountdown({ until, onExpire }: { until: string; onExpire?
   )
 }
 
-/** v4.0 · «Tu pedido»: Confirmado → En cocina → En camino → Entregado (estado actual en coral) */
+/** «Tu pedido»: Pedido recibido → En preparación → En camino → Entregado, con la HORA de cada cambio (estado actual resaltado) */
 export function PasosPedido({ o }: { o: Order }) {
   if (['cancelado', 'rechazado', 'expirado'].includes(o.status)) return null
-  const camino = o.mode === 'delivery' ? 'En camino' : o.mode === 'en_casa' ? 'Listo en su mesa' : 'Listo para recoger'
-  const pasos = [['✅', 'Confirmado'], ['🍳', 'En cocina'], [o.mode === 'delivery' ? '🛵' : '🛍️', camino], ['🏠', 'Entregado']] as const
-  const idx = ({ reservado: -1, enviado: -1, aceptado: 0, preparando: 1, listo: 2, en_camino: 2, entregado: 3 } as Record<string, number>)[o.status] ?? -1
-  const mensaje = idx === -1 ? 'Esperando que la mamita confirme tu pedido…' : idx === 0 ? '¡La mamita aceptó tu pedido! ❤️' : idx === 1 ? 'Tu platito se está cocinando con cariño 🍲'
-    : idx === 2 ? (o.mode === 'delivery' ? 'Tu pedido está en camino ❤️' : '¡Tu pedido ya está listo! ❤️') : '¡Buen provecho! Gracias por confiar en MAMAYS ❤️'
+  const delivery = o.mode === 'delivery'
+  const camino = delivery ? 'En camino' : o.mode === 'en_casa' ? 'Listo en su mesa' : 'Listo para recoger'
+  const pasos = [['📥', 'Pedido recibido'], ['🍳', 'En preparación'], [delivery ? '🛵' : '🛍️', camino], ['🏠', 'Entregado']] as const
+  const idx = ({ reservado: -1, enviado: 0, aceptado: 0, preparando: 1, listo: delivery ? 1 : 2, en_camino: 2, entregado: 3 } as Record<string, number>)[o.status] ?? -1
+  // hora en que el pedido llegó a cada etapa (sale del historial del pedido)
+  const horaDe = (...st: string[]) => o.history.find((h) => st.includes(h.status))?.at
+  const horas = [horaDe('enviado'), horaDe('preparando'), delivery ? horaDe('en_camino') : horaDe('listo'), horaDe('entregado')]
+  const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' }) : '')
+  const mensaje = idx === -1 ? 'Esperando tu pago…' : o.status === 'enviado' ? '¡Recibimos tu pedido! La mamita lo está revisando…' : idx === 0 ? '¡La mamita aceptó tu pedido! ❤️'
+    : o.status === 'listo' && delivery ? 'Tu pedido está listo, esperando al repartidor 🛵' : idx === 1 ? 'Tu platito se está cocinando con cariño 🍲'
+    : idx === 2 ? (delivery ? 'Tu pedido está en camino ❤️' : '¡Tu pedido ya está listo! ❤️') : '¡Entregado! Buen provecho. Gracias por confiar en MAMAYS ❤️'
   return (
     <div className="tarjeta p-4" data-testid="pasos-pedido">
       <p className="text-center font-serif text-[17px] font-bold text-tinta">{mensaje}</p>
@@ -166,6 +172,7 @@ export function PasosPedido({ o }: { o: Order }) {
             {i > 0 && <span className={`absolute right-1/2 top-[22px] h-1 w-full -translate-y-1/2 rounded-full ${i <= idx ? 'bg-guinda' : 'bg-guinda-50'}`} aria-hidden />}
             <span className={`relative z-[1] grid h-11 w-11 place-items-center rounded-full text-[20px] ${i < idx ? 'bg-guinda text-white' : i === idx ? 'bg-guinda shadow-[0_0_0_6px_rgb(216_0_98/0.18)]' : 'bg-guinda-50 grayscale'}`} aria-hidden>{e}</span>
             <span className={`mt-1.5 text-[11.5px] font-extrabold leading-tight ${i <= idx ? 'text-guinda' : 'text-gris'}`}>{l}</span>
+            <span className="mt-0.5 min-h-[15px] text-[11px] font-bold text-cafe" data-testid={`hora-paso-${i}`}>{i <= idx ? fmt(horas[i]) : ''}</span>
           </li>
         ))}
       </ol>

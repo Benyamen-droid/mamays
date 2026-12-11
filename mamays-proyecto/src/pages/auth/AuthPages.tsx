@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { CampoClaveNueva, errorClave, guardarEnNavegador } from '../../components/CampoClave'
 import { Bike, ChefHat, ChevronDown, ChevronRight, Eye, EyeOff, MailCheck, MessageSquareText, UtensilsCrossed } from 'lucide-react'
 import { Aguayo, Aji, Choclo, Cubiertos, Hoja } from '../../components/Decor'
 import { PHOTOS, photoUrl } from '../../data/realPhotos'
@@ -21,15 +22,16 @@ export function Welcome() {
   const { profile } = useAuth()
   if (profile) return <Navigate to={home(profile.role)} replace />
   return (
-    <div className="relative min-h-dvh overflow-hidden bg-gradient-to-b from-coral from-0% to-guinda to-[42%] text-white">
+    <div className="relative min-h-dvh overflow-hidden bg-gradient-to-b from-coral from-0% to-guinda to-[42%] text-white lg:bg-gradient-to-br lg:to-[70%]">
       <DemoBanner />
       <div className="pointer-events-none absolute -right-24 top-24 h-72 w-72 rounded-full border-[36px] border-white/10" />
       <div className="pointer-events-none absolute -left-16 bottom-28 h-48 w-48 rounded-full bg-white/5" />
-      <div className="relative px-6 pb-10 safe-top">
-        <div className="pt-5"><Logo light /></div>
+      <div className="relative px-6 pb-10 safe-top lg:mx-auto lg:grid lg:min-h-[calc(100dvh-40px)] lg:max-w-[1240px] lg:grid-cols-[1.1fr_1fr] lg:items-center lg:gap-16 lg:px-12 lg:pb-14">
+        <div className="lg:order-2">
+        <div className="pt-5 lg:hidden"><Logo light /></div>
 
         {/* Mesa servida: platos reales de Puno y stickers de cocina */}
-        <div className="relative mx-auto mt-5 h-[210px] w-full max-w-[340px]" aria-hidden="true">
+        <div className="relative mx-auto mt-5 h-[210px] w-full max-w-[340px] lg:mt-0 lg:origin-center lg:scale-[1.55]" aria-hidden="true">
           {[{ p: PHOTOS.chairo, w: 150, l: '50%', t: 34, z: 3 }, { p: PHOTOS.pejerrey, w: 100, l: '14%', t: 10, z: 2 }, { p: PHOTOS.olluquitoPollo, w: 96, l: '84%', t: 96, z: 2 }, { p: PHOTOS.kispinas, w: 70, l: '20%', t: 128, z: 4 }].map((x, i) => (
             <div key={i} className="plato absolute -translate-x-1/2" style={{ width: x.w, height: x.w, left: x.l, top: x.t, zIndex: x.z }}>
               <DishPhoto src={photoUrl(x.p)} alt="" className="h-full w-full rounded-full object-cover" />
@@ -40,17 +42,21 @@ export function Welcome() {
           <Choclo size={42} className="flotar absolute left-0 top-[70px] z-[5]" style={{ ['--r' as string]: '-12deg', animationDelay: '1.3s' }} />
           <Hoja size={30} className="flotar absolute right-[30%] top-[2px] z-[5]" style={{ animationDelay: '.3s' }} />
         </div>
+        <p className="mt-24 hidden text-center font-serif text-[19px] italic text-white/90 lg:block">“Cada platito tiene una historia y cada sabor nos acerca a casa”.</p>
+        </div>
 
-        <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/50 px-4 py-1.5 text-sm font-semibold">
+        <div className="lg:order-1">
+        <div className="hidden pb-6 lg:block"><Logo light /></div>
+        <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/50 px-4 py-1.5 text-sm font-semibold lg:mt-0">
           <span className="h-1.5 w-1.5 rounded-full bg-white" /> De Puno, con mucho cariño
         </div>
         <Eyebrow className="mt-6 !text-white/85">Bienvenidos a nuestra mesa</Eyebrow>
-        <h1 className="mt-2 font-serif text-[40px] font-bold leading-[1.05]">
+        <h1 className="mt-2 font-serif text-[40px] font-bold leading-[1.05] lg:text-[60px]">
           El sabor de casa,<br /><span className="text-[#FFC9C5]">más cerca de ti</span>
         </h1>
-        <p className="mt-3 text-[15px] text-white/90">¡Qué alegría tenerte aquí! Cuéntanos, ¿cómo deseas ingresar?</p>
+        <p className="mt-3 text-[15px] text-white/90 lg:text-[18px]">¡Qué alegría tenerte aquí! Cuéntanos, ¿cómo deseas ingresar?</p>
 
-        <div className="mt-6 space-y-3">
+        <div className="mt-6 space-y-3 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
           <RoleCard to="/acceso/comensal" icon={<UtensilsCrossed size={24} />} title="Soy comensal" text="Quiero descubrir platitos caseros y disfrutar de un rico almuerzo" />
           <RoleCard to="/acceso/mamita" icon={<ChefHat size={24} />} title="Soy mamita" text="Quiero compartir mis platitos y ganar un dinerito desde casa" />
         </div>
@@ -58,11 +64,12 @@ export function Welcome() {
           <Bike size={20} /> Soy repartidor aliado <ChevronRight size={18} />
         </Link>
 
-        <p className="mt-8 text-center font-serif text-[15px] italic text-white/90">
+        <p className="mt-8 text-center font-serif text-[15px] italic text-white/90 lg:hidden">
           “Cada platito tiene una historia y cada sabor nos acerca a casa”.
         </p>
         {api.mode === 'demo' && <AccesosDemo />}
-        <Link to="/ingresar/admin" className="mt-6 block text-center text-[12px] font-semibold text-white/75 underline">Acceso para el administrador</Link>
+        <Link to="/ingresar/admin" className="mt-6 block text-center text-[12px] font-semibold text-white/75 underline lg:text-left">Acceso para el administrador</Link>
+        </div>
       </div>
       <Aguayo alto={14} />
     </div>
@@ -84,12 +91,32 @@ function RoleCard({ to, icon, title, text }: { to: string; icon: React.ReactNode
 
 function AuthShell({ children, back }: { children: React.ReactNode; back?: string }) {
   return (
-    <div className="min-h-full safe-top">
+    <div className="min-h-full safe-top lg:min-h-dvh">
       <DemoBanner />
-      <div className="px-6 pb-10 pt-3">
-        <BackButton to={back} />
-        <div className="mt-3"><Logo /></div>
-        <div className="mt-8">{children}</div>
+      <div className="lg:grid lg:min-h-[calc(100dvh-26px)] lg:grid-cols-[minmax(380px,0.9fr)_1.1fr]">
+        {/* v7.5 · en PC: panel de marca a la izquierda */}
+        <div className="relative hidden overflow-hidden bg-gradient-to-br from-coral to-guinda p-12 text-white lg:flex lg:flex-col lg:justify-between" aria-hidden="true">
+          <div className="pointer-events-none absolute -right-24 top-24 h-72 w-72 rounded-full border-[36px] border-white/10" />
+          <Logo light />
+          <div className="relative mx-auto h-[300px] w-[300px]">
+            {[{ p: PHOTOS.chairo, w: 190, l: '50%', t: 40 }, { p: PHOTOS.pejerrey, w: 120, l: '12%', t: 0 }, { p: PHOTOS.olluquitoPollo, w: 112, l: '88%', t: 150 }, { p: PHOTOS.kispinas, w: 86, l: '18%', t: 190 }].map((x, i) => (
+              <div key={i} className="plato absolute -translate-x-1/2" style={{ width: x.w, height: x.w, left: x.l, top: x.t }}>
+                <DishPhoto src={photoUrl(x.p)} alt="" className="h-full w-full rounded-full object-cover" />
+              </div>
+            ))}
+          </div>
+          <div>
+            <p className="font-serif text-[34px] font-bold leading-tight">El sabor de casa,<br /><span className="text-[#FFC9C5]">más cerca de ti</span></p>
+            <p className="mt-3 font-serif text-[16px] italic text-white/85">“Cada platito tiene una historia y cada sabor nos acerca a casa”.</p>
+          </div>
+        </div>
+        <div className="px-6 pb-10 pt-3 lg:flex lg:items-start lg:justify-center lg:overflow-y-auto lg:px-12 lg:py-12">
+          <div className="lg:w-full lg:max-w-[520px]">
+            <BackButton to={back} />
+            <div className="mt-3"><Logo /></div>
+            <div className="mt-8">{children}</div>
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -137,6 +164,7 @@ export function Login() {
       // con celular: sirve para las mamás registradas con celular Y para las que se registraron con su correo
       const p = conCelular ? await api.ingresarConCelular(email, pass) : await api.signIn(email, pass)
       setProfile(p)
+      guardarEnNavegador(email.trim(), pass, p.full_name) // en la página web: «¿Guardar la contraseña?»
       toast(`¡Qué alegría tenerte de vuelta, ${primerNombre(p.full_name)}!`)
       if (p.role !== rol) toast(`Esta cuenta es de ${p.role}; te llevamos a su espacio.`, 'info')
       nav(home(p.role), { replace: true })
@@ -153,17 +181,17 @@ export function Login() {
       <form onSubmit={submit} className="mt-6 space-y-4" noValidate>
         {rol === 'mamita' || rol === 'repartidor' ? (
           <Field label={rol === 'repartidor' ? 'Número de tu servicio' : 'Tu celular'} hint={rol === 'repartidor' ? 'Nodo Delivery: 924 666 206 · DeliBoy: 994 323 818' : 'El número con el que te registraste'}>
-            <input className="field-input" inputMode="tel" autoComplete="tel" placeholder="9XX XXX XXX" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="login-celular" />
+            <input className="field-input" name="username" inputMode="tel" autoComplete="username" placeholder="9XX XXX XXX" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="login-celular" />
           </Field>
         ) : (
           <Field label="Correo electrónico">
-            <input className="field-input" type="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input className="field-input" name="username" type="email" autoComplete="username" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
         )}
         <div>
           <label htmlFor="login-pass" className="mb-1.5 block text-[13px] font-bold text-tinta">Contraseña</label>
           <div className="relative">
-            <input id="login-pass" className="field-input pr-12" type={show ? 'text' : 'password'} autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} />
+            <input id="login-pass" name="password" className="field-input pr-12" type={show ? 'text' : 'password'} autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} />
             <button type="button" onClick={() => setShow(!show)} aria-label={show ? 'Ocultar contraseña' : 'Mostrar contraseña'} className="absolute right-3 top-1/2 -translate-y-1/2 text-gris">
               {show ? <EyeOff size={18} /> : <Eye size={18} />}
             </button>
@@ -232,7 +260,7 @@ export function ForgotPassword() {
     e.preventDefault()
     setErr('')
     if (!/^\d{6,8}$/.test(codigo.replace(/\s/g, ''))) return setErr('Escribe el código de 6 números que llegó a tu correo.')
-    if (nueva.length < 6) return setErr('La nueva contraseña necesita mínimo 6 caracteres.')
+    if (errorClave(nueva)) return setErr(errorClave(nueva))
     setBusy(true)
     try {
       if (esCel && porSms) await api.verificarCodigoSms(email, codigo)
@@ -266,9 +294,7 @@ export function ForgotPassword() {
           <Field label={porSms ? 'Código del SMS' : 'Código del correo'}>
             <input className="field-input text-center font-mono text-2xl tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={codigo} onChange={(e) => setCodigo(e.target.value)} data-testid="codigo" />
           </Field>
-          <Field label="Nueva contraseña" hint="Mínimo 6 caracteres">
-            <input className="field-input" type="password" autoComplete="new-password" value={nueva} onChange={(e) => setNueva(e.target.value)} data-testid="nueva-clave" />
-          </Field>
+          <CampoClaveNueva label="Nueva contraseña" value={nueva} onChange={setNueva} usuario={email} testid="nueva-clave-campo" />
           {err && <p className="rounded-xl bg-[#fde8e8] px-3 py-2 text-sm font-semibold text-[#a32020]" role="alert">{err}</p>}
           <Button type="submit" loading={busy}>Guardar nueva contraseña</Button>
           <button type="button" className="w-full text-sm font-semibold text-guinda" onClick={() => { setSent(false); setCodigo('') }}>{porSms ? '¿No llegó? Enviar otro SMS' : '¿No llegó? Enviar otro correo'}</button>
@@ -296,7 +322,7 @@ export function NuevaContrasena() {
   const [busy, setBusy] = useState(false)
   async function guardar(e: FormEvent) {
     e.preventDefault()
-    if (nueva.length < 6) return setErr('Mínimo 6 caracteres.')
+    if (errorClave(nueva)) return setErr(errorClave(nueva))
     setBusy(true); setErr('')
     try {
       const p = await api.cambiarContrasena(nueva)
@@ -309,9 +335,7 @@ export function NuevaContrasena() {
       <Eyebrow>Recuperar acceso</Eyebrow>
       <h1 className="mt-2 font-serif text-[30px] font-bold leading-tight">Crea tu nueva contraseña</h1>
       <form onSubmit={guardar} className="mt-6 space-y-4" noValidate>
-        <Field label="Nueva contraseña" hint="Mínimo 6 caracteres" error={err}>
-          <input className="field-input" type="password" autoComplete="new-password" value={nueva} onChange={(e) => setNueva(e.target.value)} />
-        </Field>
+        <CampoClaveNueva label="Nueva contraseña" value={nueva} onChange={setNueva} error={err} />
         <Button type="submit" loading={busy}>Guardar y entrar</Button>
         <Link to="/recuperar" className="block text-center text-sm font-semibold text-guinda">Usar el código del correo</Link>
       </form>
@@ -341,7 +365,7 @@ export function Register() {
     if (f.full_name.trim().split(/\s+/).length < 2) e.full_name = 'Escribe tu nombre y apellido.'
     if (rol !== 'mamita' && !emailValido(f.email)) e.email = 'Correo no válido.'
     if (rol === 'mamita' && f.email.trim() && !emailValido(f.email)) e.email = 'Revisa tu Gmail (ej. maria@gmail.com) o déjalo vacío.'
-    if (f.password.length < 6) e.password = 'Mínimo 6 caracteres.'
+    if (errorClave(f.password)) e.password = errorClave(f.password)
     if (!celularValido(f.phone)) e.phone = 'Celular de 9 dígitos que empiece en 9.'
     if (f.address.trim().length < 5) e.address = rol === 'mamita' ? 'Necesaria para coordinar recojos (no se muestra).' : 'Necesaria para tus deliverys.'
     if (rol === 'comensal' && f.allergies.length === 0) e.allergies = 'Marca tus alergias o elige “Ninguna”. Así te avisamos si un plato no es para ti.'
@@ -373,6 +397,7 @@ export function Register() {
       // v4.0: su cumpleaños (para saludarla y regalarle monedas en su día)
       if (rol === 'mamita' && birth_date && r.profile) r.profile = await api.updateProfile({ birth_date }).catch(() => r.profile)
       setProfile(r.profile)
+      guardarEnNavegador(rol === 'mamita' ? f.phone.replace(/\D/g, '') : f.email, password, f.full_name)
       // la mamita nueva ya recibe su bienvenida a pantalla completa: sin toast encima
       if (rol !== 'mamita') toast(`¡Bienvenida a nuestra mesa, ${primerNombre(f.full_name)}!`)
       nav(rol === 'mamita' ? '/mamita/bienvenida' : home(rol), { replace: true })
@@ -409,9 +434,7 @@ export function Register() {
             <input className="field-input" type="email" inputMode="email" autoComplete="email" value={f.email} onChange={(e) => set('email', e.target.value)} aria-invalid={!!E('email')} />
           </Field>
         )}
-        <Field label="Contraseña" error={E('password')} hint="Mínimo 6 caracteres">
-          <input className="field-input" type="password" autoComplete="new-password" value={f.password} onChange={(e) => set('password', e.target.value)} aria-invalid={!!E('password')} />
-        </Field>
+        <CampoClaveNueva value={f.password} onChange={(v) => set('password', v)} error={E('password')} usuario={rol === 'mamita' ? f.phone.replace(/\D/g, '') : f.email} />
         <div className="grid grid-cols-2 gap-3">
           <Field label={rol === 'mamita' ? 'Celular (con él ingresas)' : 'Celular'} error={E('phone')}>
             <input className="field-input" inputMode="tel" autoComplete="tel" placeholder="9XX XXX XXX" value={f.phone} onChange={(e) => set('phone', e.target.value)} aria-invalid={!!E('phone')} />

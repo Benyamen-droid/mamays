@@ -57,6 +57,10 @@ export interface Profile {
   onboarded: boolean
   /** v3.0: la mamá ya vio el video y la guía de bienvenida (se guarda en su cuenta) */
   bienvenida_vista?: boolean
+  /** v7.2 · día (AAAA-MM-DD, Perú) en que la mamita cerró sus pedidos; al día siguiente se abren solos */
+  pedidos_cerrados_dia?: string | null
+  /** v7.2 · enlace del video de presentación de la mamita (YouTube, TikTok o Facebook) */
+  video_presentacion?: string
   plin_name?: string
   plin_phone?: string
   /** v6.0: estado de la cuenta (la mamá nueva pasa por una única revisión) */
@@ -68,6 +72,9 @@ export interface Profile {
 export type EstadoCuenta = 'en_registro' | 'en_revision' | 'activa' | 'observada' | 'suspendida'
 
 export interface MamitaPublic {
+  /** v7.2 */
+  video_presentacion?: string
+  cerro_hoy?: boolean
   id: string
   full_name: string
   zone: string
@@ -136,6 +143,8 @@ export type DishView = Dish & DishStock & {
   mamita_rating: number | null
   rating: number | null
   review_count: number
+  /** v7.2 · la mamita cerró sus pedidos por hoy */
+  mamita_cerro_hoy?: boolean
 }
 
 export interface OrderItem {
@@ -209,6 +218,18 @@ export interface Order {
   repartidor_lat?: number | null
   repartidor_lng?: number | null
   posicion_at?: string | null
+  /** v7.3 · recorrido del repartidor desde «Recogí»: [[lat, lng], …] */
+  recorrido?: [number, number][] | null
+  /** v7.1 · el comensal le paga el delivery DIRECTO al repartidor y le envía la constancia */
+  delivery_voucher_url?: string
+  delivery_codigo_pago?: string
+  delivery_pagado_at?: string | null
+  /** v7.1 · entrega confirmada por los tres: comensal («Ya me entregaron»), repartidor (hora_entrega) y mamita («Pedido entregado») */
+  recibido_comensal_at?: string | null
+  entrega_mamita_at?: string | null
+  /** v7.1 · foto de evidencia que sube el repartidor (la ven el comensal, la mamita y el equipo) */
+  foto_entrega_url?: string
+  foto_entrega_at?: string | null
   payment_id: string
   payment_detail: string
   paid_at: string | null
@@ -351,6 +372,10 @@ export type PayResult =
 export interface Review {
   oculta?: boolean
   reportada?: boolean
+  /** v7.1 · aprobación de la administradora (sin valor = aprobado, para datos antiguos) */
+  moderacion?: 'pendiente' | 'aprobado' | 'rechazado'
+  moderado_at?: string | null
+  motivo_rechazo?: string
   id: string
   kind: 'dish' | 'mamita' | 'comment'
   dish_id: string | null
@@ -365,6 +390,29 @@ export interface Review {
   replied_at: string | null
   created_at: string
 }
+
+/** v7.1 · calificaciones para aprobar o rechazar (panel de la administradora) */
+export interface CalificacionAdmin {
+  id: string; kind: 'mamita' | 'comment'; rating: number | null; body: string; author_name: string; mamita_name: string; dish_name: string | null
+  order_code: string | null; created_at: string; moderacion: 'pendiente' | 'aprobado' | 'rechazado'; moderado_at: string | null; motivo_rechazo: string
+  platos: { dish_name: string; rating: number; body: string }[]
+}
+export interface AdminCalificaciones {
+  items: CalificacionAdmin[]
+  resumen: { promedio: number | null; aprobadas: number; pendientes: number; rechazadas: number; distribucion: Record<string, number> }
+}
+
+/** v7.1 · reclamos de comensales */
+export type CategoriaReclamo = 'tarde' | 'frio' | 'incompleto' | 'otro'
+export type EstadoReclamo = 'pendiente' | 'respondido' | 'cerrado'
+export type SolucionReclamo = 'disculpa' | 'beneficio' | 'devolucion_parcial' | 'devolucion_total' | 'otra'
+export interface Reclamo {
+  id: string; order_id: string; order_code: string; comensal_id: string; comensal_name: string; mamita_id: string; mamita_name: string
+  categoria: CategoriaReclamo; comentario: string; foto_url: string; estado: EstadoReclamo
+  respuesta: string; solucion: SolucionReclamo | ''; solucion_detalle: string
+  respondido_at: string | null; cerrado_at: string | null; created_at: string
+}
+export interface AdminReclamos { items: Reclamo[]; resumen: { pendientes: number; respondidos: number; cerrados: number; total: number } }
 
 export interface ReviewsInput {
   mamita: { rating: number; body: string }
@@ -443,6 +491,8 @@ export interface PedidoListo {
   estado: OrderStatus; puede_tomar: boolean
   /** ruta previa aproximada (sin la dirección exacta del comensal) */
   km: number | null; cocina_aprox: { lat: number; lng: number } | null; destino_aprox: { lat: number; lng: number } | null
+  /** v7.1 · el comensal ya pagó el delivery */
+  delivery_pagado?: boolean
 }
 /** El pedido que el repartidor tomó: aquí sí van la dirección y el teléfono (mientras esté activo) */
 export interface MiRuta {
@@ -450,13 +500,21 @@ export interface MiRuta {
   cocina_lat: number | null; cocina_lng: number | null; comensal: string; comensal_telefono: string; comensal_direccion: string
   comensal_lat: number | null; comensal_lng: number | null; zona_comensal: string; notas: string
   tramo: number | null; tarifa: number; tomado_at: string | null; hora_recojo: string | null; platos: number
+  /** v7.1 · pago del delivery (constancia), llegada y confirmación del comensal */
+  delivery_pagado_at?: string | null; delivery_codigo_pago?: string; delivery_voucher?: string
+  llegada_at?: string | null; recibido_comensal_at?: string | null
+  foto_entrega?: string; foto_entrega_at?: string | null
 }
-export interface EntregaHist { id: string; code: string; mamita: string; zona_comensal: string; hora_recojo: string | null; hora_entrega: string | null; tarifa: number; tramo: number | null; a_tiempo: boolean }
+/** v7.3 · pago del delivery que le llegó al repartidor */
+export interface PagoRecibido { id: string; code: string; comensal: string; monto: number; codigo: string; pagado_at: string; voucher: string; status: OrderStatus; zona: string }
+export interface EntregaHist { id: string; code: string; mamita: string; zona_comensal: string; hora_recojo: string | null; hora_entrega: string | null; tarifa: number; tramo: number | null; a_tiempo: boolean; pagado?: boolean; comensal_confirmo?: boolean; mamita_confirmo?: boolean }
 export interface ResumenRepartidor { entregas: number; total_tarifas: number; a_tiempo: number; puntualidad: number | null }
 export interface RepartidorAdmin {
   id: string; full_name: string; phone: string; aliado: string; placa: string; estado_cuenta: EstadoCuenta; created_at: string
   entregas: number; a_tiempo: number; tarifas: number; activo: string | null
 }
 export interface ReporteReparto { id: number; code: string; motivo: MotivoReporte; nota: string; resuelto: boolean; repartidor: string; created_at: string }
-export interface AdminRepartidores { repartidores: RepartidorAdmin[]; reportes: ReporteReparto[]; entregas_aliados: number; entregas_a_tiempo: number }
+/** v7.1 · registro de fotos de entrega para el supervisor */
+export interface FotoEntregaAdmin { id: string; code: string; foto: string; foto_at: string; hora_entrega: string | null; repartidor: string; aliado: string; mamita: string; comensal: string; direccion: string; recibido_comensal_at: string | null; entrega_mamita_at: string | null }
+export interface AdminRepartidores { repartidores: RepartidorAdmin[]; reportes: ReporteReparto[]; entregas_aliados: number; entregas_a_tiempo: number; fotos_entrega?: FotoEntregaAdmin[] }
 export type Ubicacion = { lat: number; lng: number } | null

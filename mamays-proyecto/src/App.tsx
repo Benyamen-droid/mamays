@@ -4,7 +4,7 @@ import { api, llegoParaRecuperar } from './data'
 import { AppProvider, useAuth } from './context/AppContext'
 import { AvisoCierre, CierreProvider, NotisCierre, useCierre } from './context/Cierre'
 import { AlertaRevisarPedidos } from './components/AlertaPedidos'
-import { PapaNoelAsoma, NieveNavidad, useNavidad } from './components/Navidad'
+import { NieveNavidad, useNavidad } from './components/Navidad'
 import { avisarCerradoAhora, programarAvisosCierre } from './lib/notificaciones'
 import { AvisosEnPantalla } from './components/AvisosEnPantalla'
 import { inicioDe, type Role } from './lib/types'
@@ -15,6 +15,7 @@ import { AuthChoice, ForgotPassword, Login, NuevaContrasena, Register, Welcome }
 import { ComensalHome, DishDetail, MamitaPublicPage } from './pages/comensal/Catalog'
 import { CartPage, ConfirmedPage, PayPage } from './pages/comensal/Checkout'
 import { ComensalProfile, MyOrders, OrderDetail } from './pages/comensal/Account'
+import { AyudaSoporte, PoliticaReclamos, ReportarProblema } from './pages/comensal/Reclamos'
 import { FavoritosPage, MejoresPage } from './pages/comensal/Mejores'
 import { ChatPage, MensajesPage } from './pages/Chat'
 import { EventoNuevo, MamitaEventos, MisEventos } from './pages/Eventos'
@@ -84,10 +85,9 @@ function AvisoComensal() {
 function TemporadaNavidad() {
   const on = useNavidad()
   const { pathname } = useLocation()
-  const { profile } = useAuth()
+  // v7.3: se quitó el anuncio «¡Jo, jo, jo! Feliz Navidad» de Papá Noel; solo queda la nieve de adorno
   if (!on || /\/(bienvenida)\b/.test(pathname)) return null
-  const nombre = (profile?.full_name || '').split(/\s+/)[0] || ''
-  return <><NieveNavidad />{!/\/(chat|pago|carrito)/.test(pathname) && <PapaNoelAsoma nombre={nombre} />}</>
+  return <NieveNavidad />
 }
 
 function Root() {
@@ -131,6 +131,9 @@ function Root() {
       <Route path="/comensal/confirmado/:id" element={<Guard role="comensal"><ConfirmedPage /></Guard>} />
       <Route path="/comensal/pedidos" element={<Guard role="comensal"><MyOrders /></Guard>} />
       <Route path="/comensal/pedidos/:id" element={<Guard role="comensal"><OrderDetail /></Guard>} />
+      <Route path="/comensal/pedidos/:id/reportar" element={<Guard role="comensal"><ReportarProblema /></Guard>} />
+      <Route path="/comensal/ayuda" element={<Guard role="comensal"><AyudaSoporte /></Guard>} />
+      <Route path="/comensal/ayuda/reclamos" element={<Guard role="comensal"><PoliticaReclamos /></Guard>} />
       <Route path="/comensal/avisos" element={<Guard role="comensal"><NotificationsPage /></Guard>} />
       <Route path="/comensal/perfil" element={<Guard role="comensal"><ComensalProfile /></Guard>} />
       <Route path="/comensal/mejores" element={<Guard role="comensal"><MejoresPage /></Guard>} />

@@ -29,7 +29,7 @@ export function BannersInicio() {
     <div className="no-scrollbar -mx-5 mb-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5" aria-label="Promociones de MAMAYS" data-testid="banners-inicio">
       {bs.map((b) => (
         <div key={b.id} className="w-[88%] shrink-0 snap-center">
-          <BannerVista b={b} onClick={() => { if (b.destino === 'platos') document.getElementById('lista-platos')?.scrollIntoView({ behavior: 'smooth' }); else nav(RUTA[b.destino]) }} />
+          <BannerVista b={b} onClick={() => { if (b.destino === 'platos') document.getElementById('lista-platitos')?.scrollIntoView({ behavior: 'smooth' }); else nav(RUTA[b.destino]) }} />
         </div>
       ))}
     </div>

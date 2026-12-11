@@ -7,16 +7,20 @@ import type { Api, ImageKind } from './api'
 import type {
   AdminDatos, AdminPedido, AppNotification, CierreModo, InteraccionTipo, Reputacion, Dish, DishView, Extra, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput,
   PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto, Mensaje, Conversacion, CotizacionDelivery, TramoTarifa, EstadoEvento, Evento, NuevoEvento,
-  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin, AccionAdmin,
-  PedidoListo, MiRuta, EntregaHist, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion, RepartidorAdmin } from '../lib/types'
+  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin, AccionAdmin, AdminCalificaciones, CalificacionAdmin, AdminReclamos, CategoriaReclamo, Reclamo, SolucionReclamo,
+  PedidoListo, MiRuta, EntregaHist, PagoRecibido, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion, RepartidorAdmin } from '../lib/types'
 import { blobToDataUrl, codigoPedido, expValida, horarioTexto, luhn, sleep, uid } from '../lib/format'
-import { MOTIVOS_PAGO, RESERVA_MINUTOS, ZONA_COORDS, comisionDe } from '../lib/constants'
+import { CATEGORIAS_RECLAMO, MOTIVOS_PAGO, RESERVA_MINUTOS, SOLUCIONES_RECLAMO, ZONA_COORDS, comisionDe } from '../lib/constants'
 import { haversineKm } from '../lib/route'
+import { soles } from '../lib/format'
 import { tarifaAliado } from '../lib/delivery'
 import { responderLocal } from '../lib/ollitaSaber'
 import { kitchenArt } from './demoArt'
 import { PHOTOS, aFotoLocal, photoUrl, type RealPhoto } from './realPhotos'
 import { ahoraConfiable, sincronizarReloj } from '../lib/reloj'
+
+/** v7.1 · una calificación cuenta y se muestra solo si la administradora la aprobó (sin valor = datos antiguos, aprobados) */
+const aprobada = (r: Review) => (r.moderacion ?? 'aprobado') === 'aprobado'
 
 interface UserRow { profile: Profile; password: string }
 type Ledger = PointsEntry & { user_id: string }
@@ -37,6 +41,8 @@ interface DB {
   notifications: AppNotification[]
   favorites: Record<string, string[]>
   reviews: Review[]
+  /** v7.1 */
+  reclamos?: Reclamo[]
   mensajes: Mensaje[]
   eventos?: Evento[]
   /** v6.0 · Supervisor */
@@ -138,7 +144,8 @@ function migrate(raw: unknown): DB | null {
     db.users.push({ profile: blankProfile({ role: 'admin', full_name: 'Administrador MAMAYS', email: 'admin@demo.pe', onboarded: true }), password: 'demo123' })
   }
   // v6.0: supervisor (las cuentas que ya existían quedan activas)
-  db.banners = db.banners ?? [{ ...BANNER_DEMO }]
+  // v7.3: se quitó el anuncio de ejemplo «Hoy se come rico, como en casa» (también de las demos ya guardadas)
+  db.banners = (db.banners ?? []).filter((b) => b.id !== BANNER_DEMO.id)
   db.adminLog = db.adminLog ?? []
   db.premios = db.premios ?? REWARDS.map((r) => ({ ...r, active: true }))
   db.monedas = db.monedas ?? { por_sol: 1, bono_primera: 20 }
@@ -377,7 +384,7 @@ function seed(): DB {
     { id: uid(), user_id: cp.id, delta: 20, reason: 'primera_compra', detail: 'Bono de primera compra', order_id: orders[0].id, created_at: ayer },
     { id: uid(), user_id: cp.id, delta: 5, reason: 'resena', detail: 'Calificaste el pedido MAM-4069714', order_id: orders[0].id, created_at: ayer },
     { id: uid(), user_id: juana, delta: 12, reason: 'venta', detail: 'Venta MAM-4069714', order_id: orders[0].id, created_at: ayer },
-    { id: uid(), user_id: juana, delta: 10, reason: 'cinco_estrellas', detail: '★5 en el pedido MAM-4069714', order_id: orders[0].id, created_at: ayer })
+    { id: uid(), user_id: juana, delta: 10, reason: 'cinco_estrellas', detail: '5 ollitas en el pedido MAM-4069714', order_id: orders[0].id, created_at: ayer })
 
   // Interacciones del historial (lo que en Supabase guardan los disparadores de la tabla interactions)
   const inter: Interaccion[] = []
@@ -526,21 +533,101 @@ export class LocalApi implements Api {
   private view(d: Dish): DishView {
     const { sold, reserved } = this.counts(d.id)
     const m = this.db.users.find((u) => u.profile.id === d.mamita_id)!.profile
-    const mr = this.db.reviews.filter((r) => r.kind === 'mamita' && r.mamita_id === d.mamita_id).map((r) => r.rating!)
-    const dr = this.db.reviews.filter((r) => r.kind === 'dish' && r.dish_id === d.id).map((r) => r.rating!)
-    return { ...d, extras: d.extras ?? [], dine_in: !!d.dine_in, sold, reserved, available: Math.max(d.portions - sold - reserved, 0), mamita_name: m.full_name,
+    const mr = this.db.reviews.filter((r) => r.kind === 'mamita' && r.mamita_id === d.mamita_id && aprobada(r)).map((r) => r.rating!)
+    const dr = this.db.reviews.filter((r) => r.kind === 'dish' && r.dish_id === d.id && aprobada(r)).map((r) => r.rating!)
+    const cerro = this.cerroHoy(m)
+    return { ...d, extras: d.extras ?? [], dine_in: !!d.dine_in, sold, reserved, available: cerro ? 0 : Math.max(d.portions - sold - reserved, 0), mamita_cerro_hoy: cerro, mamita_name: m.full_name,
       mamita_zone: m.zone, mamita_rating: this.avg(mr), rating: this.avg(dr),
-      review_count: this.db.reviews.filter((r) => r.dish_id === d.id).length }
+      review_count: this.db.reviews.filter((r) => r.dish_id === d.id && aprobada(r)).length }
   }
   private pub(p: Profile): MamitaPublic {
-    const r = this.db.reviews.filter((x) => x.kind === 'mamita' && x.mamita_id === p.id).map((x) => x.rating!)
+    const r = this.db.reviews.filter((x) => x.kind === 'mamita' && x.mamita_id === p.id && aprobada(x)).map((x) => x.rating!)
     return {
       id: p.id, full_name: p.full_name, zone: p.zone, public_zone_label: p.public_zone_label, bio: p.bio,
       home_description: p.show_home ? p.home_description : '', home_photos: p.show_home ? p.home_photos : [],
       avatar_url: p.avatar_url, yape_name: p.yape_name, yape_phone: p.yape_phone, plin_name: p.plin_name ?? '', plin_phone: p.plin_phone ?? '', lat: p.lat, lng: p.lng, house_rules: p.house_rules ?? [],
       rating: this.avg(r), rating_count: r.length,
       dish_count: this.db.dishes.filter((d) => d.mamita_id === p.id && !d.paused).length,
+      video_presentacion: p.video_presentacion ?? '', cerro_hoy: this.cerroHoy(p),
     }
+  }
+  /** v7.2 · DEMO: pedidos de ejemplo para que el repartidor practique (listo para recoger, en preparación o ya entregado) */
+  readonly demo = true
+  async demoPedidoRepartidor(pasos: 'listo' | 'preparando' | 'entregado' | ('listo' | 'preparando' | 'entregado')[]) {
+    const yo = this.repartidorYo()
+    // varios pedidos de ejemplo se guardan de una sola vez (para no pisar lo que otra pestaña de la demo esté guardando)
+    for (const paso of Array.isArray(pasos) ? pasos : [pasos]) this.crearPedidoDemo(yo, paso)
+    this.save(); await this.delay(null)
+  }
+  private crearPedidoDemo(yo: Profile, paso: 'listo' | 'preparando' | 'entregado') {
+    if (!yo.aliado) throw new Error('ELIGE_SERVICIO')
+    const com = this.db.users.find((u) => u.profile.email === 'comensal@demo.pe')?.profile ?? this.db.users.find((u) => u.profile.role === 'comensal')!.profile
+    const mamitas = this.db.users.map((u) => u.profile).filter((p) => p.role === 'mamita' && p.estado_cuenta === 'activa' && (p.home_lat ?? p.lat) != null && this.db.dishes.some((d) => d.mamita_id === p.id && !d.paused))
+    const ya = this.db.orders.filter((o) => o.code.startsWith('DEMO-')).length
+    const m = mamitas[ya % mamitas.length]
+    const d = this.db.dishes.find((x) => x.mamita_id === m.id && !x.paused)!
+    const base = this.db.orders[0]
+    const lat0 = (m.home_lat ?? m.lat)!, lng0 = (m.home_lng ?? m.lng)!
+    const destinos: [number, number, string, string][] = [[0.0085, -0.0072, 'Jr. Lima 452, Puno Centro', 'verde'], [-0.0068, 0.0059, 'Av. El Sol 1210, Barrio Bellavista', 'naranja'], [0.0112, 0.0041, 'Jr. Deza 318, Puno', 'verde'], [-0.0041, -0.0093, 'Av. Floral 980, Puno', 'azul']]
+    const [dla, dln, dir, zona] = destinos[ya % destinos.length]
+    // los entregados de ejemplo son de días anteriores (2 y 3 días atrás), entregados entre 12:30 y 1:30 p. m.
+    const diasAtras = paso === 'entregado' ? 2 + (ya % 2) : 0
+    const hoyL = this.hoyLima().split('-').map(Number)
+    const mediodia = Date.UTC(hoyL[0], hoyL[1] - 1, hoyL[2] - diasAtras, 17, 30 + (ya % 3) * 7) // ~12:30 p. m. de Perú
+    const ahora = paso === 'entregado' ? mediodia : Date.now(), iso = (min: number) => new Date(ahora - min * 60_000).toISOString()
+    const ayer = 0
+    const tramo = this.tramoDe(zona), tarifa = tramo === 1 ? 5 : tramo === 2 ? 7 : 9
+    const qty = 1 + (ya % 2), sub = d.price * qty
+    const hist: { status: OrderStatus; at: string; reason?: string }[] = [{ status: 'enviado', at: iso(ayer + 70) }, { status: 'aceptado', at: iso(ayer + 64) }, { status: 'preparando', at: iso(ayer + 55) }]
+    if (paso !== 'preparando') hist.push({ status: 'listo', at: iso(ayer + 6) })
+    const o: Order = {
+      ...base, id: uid(), code: `DEMO-${String(4200 + ya).padStart(4, '0')}`, comensal_id: com.id, comensal_name: com.full_name, mamita_id: m.id, mamita_name: m.full_name,
+      items: [{ dish_id: d.id, dish_name: d.name, unit_price: d.price, qty, photo: d.photos[0] ?? '', extras: [], extras_total: 0 }],
+      subtotal: sub, total: sub, discount: 0, mode: 'delivery', payment_method: 'plin_manual', status: paso === 'preparando' ? 'preparando' : 'listo', history: hist,
+      created_at: iso(ayer + 70), delivery_address: dir, delivery_lat: lat0 + dla, delivery_lng: lng0 + dln, delivery_aliado: yo.aliado, delivery_zona: zona,
+      receiver_name: com.full_name, receiver_phone: com.phone || '951000000', payer_name: com.full_name, notes: ya % 2 ? 'Tocar el timbre del 2.º piso' : '',
+      tramo, tarifa_delivery: tarifa, delivery_cost: tarifa, codigo_pago: `D${4200 + ya}`, rating: null, review: '',
+      repartidor_id: null, repartidor_nombre: '', tomado_at: null, hora_recojo: null, ubicacion_recojo: null, hora_entrega: null, ubicacion_entrega: null, hora_listo: paso === 'preparando' ? null : iso(ayer + 6),
+      llegada_at: null, recibido_comensal_at: null, entrega_mamita_at: null, foto_entrega_url: '', foto_entrega_at: null, repartidor_lat: null, repartidor_lng: null, posicion_at: null,
+      delivery_voucher_url: '', delivery_codigo_pago: ya % 2 ? '' : `OP${77100 + ya}`, delivery_pagado_at: ya % 2 ? null : iso(ayer + 5),
+    } as Order
+    if (paso === 'entregado') {
+      o.status = 'entregado'; o.repartidor_id = yo.id; o.repartidor_nombre = yo.full_name; o.tomado_at = iso(ayer + 5); o.hora_recojo = iso(ayer); o.llegada_at = iso(ayer - 14); o.hora_entrega = iso(ayer - 15)
+      o.delivery_codigo_pago = `OP${77100 + ya}`; o.delivery_pagado_at = iso(ayer + 5); o.recibido_comensal_at = iso(ayer - 16); o.entrega_mamita_at = iso(ayer - 18)
+      o.history.push({ status: 'en_camino', at: iso(ayer) }, { status: 'entregado', at: iso(ayer - 15), reason: `Entregado por ${yo.full_name}` })
+    }
+    this.db.orders.unshift(o)
+    if (paso === 'listo') this.notify(yo.id, `🛵 Pedido listo para recoger · ${o.code}`, `${this.seudonimo(m.full_name)} terminó el pedido. Tarifa: ${soles(tarifa)}. ¡Tómalo en «Pedidos»!`, o.id, 'pedido_listo')
+  }
+  /** v7.2 · día de hoy en Perú (AAAA-MM-DD) */
+  private hoyLima() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) }
+  private cerroHoy(p: Profile) { return !!p.pedidos_cerrados_dia && p.pedidos_cerrados_dia === this.hoyLima() }
+  async mamitaCerrarPedidos(cerrar: boolean) {
+    const me = this.me()
+    if (me.role !== 'mamita') throw new Error('SOLO_MAMITAS')
+    me.pedidos_cerrados_dia = cerrar ? this.hoyLima() : null
+    this.save(); await this.delay(null)
+  }
+  /** cierre del pedido como «Entregado» cuando el repartidor no lo marcó */
+  private cerrarComoEntregado(o: Order, motivo: string) {
+    const now = new Date().toISOString()
+    o.status = 'entregado'; o.hora_entrega = now; o.llegada_at = o.llegada_at ?? now
+    o.history.push({ status: 'entregado', at: now, reason: motivo })
+    o.comision = comisionDe(o.subtotal, this.db.config.comision_pct)
+    this.abonarMonedasPedido(o)
+    this.notify(o.mamita_id, `✅ Pedido entregado · ${o.code}`, `${motivo}. Confírmalo tocando «Pedido entregado».`, o.id, 'repartidor_entrego')
+    if (o.repartidor_id) this.notify(o.repartidor_id, `✅ El pedido ${o.code} quedó como entregado`, `${motivo}. Recuerda marcar «Recogí» y «Entregué» en la app.`, o.id, 'comensal_recibio')
+  }
+  async adminMarcarEntregado(orderId: string, nota = '') {
+    if (this.me().role !== 'admin') throw new Error('SOLO_ADMIN')
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o) throw new Error('PEDIDO_NO_EXISTE')
+    if (!['listo', 'en_camino'].includes(o.status)) throw new Error('ESTADO_INVALIDO')
+    const n = nota.trim().slice(0, 200), antes = o.status
+    this.cerrarComoEntregado(o, `Marcado como entregado por la administradora${n ? ` (${n})` : ''}`)
+    this.notify(o.comensal_id, `🎉 ¡Pedido entregado! · ${o.code}`, 'MAMAYS registró la entrega de tu pedido. ¡Buen provecho! Cuéntanos qué tal estuvo.', o.id, 'estado_entregado')
+    this.logAdmin('pedido_marcar_entregado', `${o.code} · ${o.mamita_name}`, { nota: n, estado_anterior: antes })
+    this.save(); await this.delay(null)
   }
 
   // ---------- Sesión ----------
@@ -717,6 +804,7 @@ export class LocalApi implements Api {
     const mamita = this.db.users.find((u) => u.profile.id === input.mamita_id && u.profile.role === 'mamita')?.profile
     if (!mamita) throw new Error('MAMITA_NO_EXISTE')
     if (mamita.estado_cuenta !== 'activa') throw new Error('MAMITA_NO_DISPONIBLE')
+    if (this.cerroHoy(mamita)) throw new Error('MAMITA_CERRO_HOY')
     if (me.estado_cuenta === 'suspendida') throw new Error('CUENTA_SUSPENDIDA')
     for (const it of input.items) { const dd = this.db.dishes.find((x) => x.id === it.dish_id); if (dd?.oculto_admin) throw new Error(`PLATO_PAUSADO:${dd.name}`) }
     if (!input.items.length) throw new Error('CARRITO_VACIO')
@@ -839,8 +927,108 @@ export class LocalApi implements Api {
   async repartidorPosicion(lat: number, lng: number) {
     const yo = this.repartidorYo()
     if (!this.ubic({ lat, lng })) throw new Error('UBICACION_INVALIDA')
-    for (const o of this.db.orders) if (o.repartidor_id === yo.id && o.status === 'en_camino') { o.repartidor_lat = lat; o.repartidor_lng = lng; o.posicion_at = new Date().toISOString() }
+    let res: 'ok' | 'llego' = 'ok'
+    for (const o of this.db.orders) if (o.repartidor_id === yo.id && ['listo', 'en_camino'].includes(o.status)) {
+      o.repartidor_lat = lat; o.repartidor_lng = lng; o.posicion_at = new Date().toISOString()
+      // v7.3: ya recogido, se guarda el recorrido (un punto cada ~15 m, máx. 400)
+      if (o.status === 'en_camino') {
+        const rec = o.recorrido ?? [], u = rec[rec.length - 1]
+        if (!u || haversineKm({ lat, lng }, { lat: u[0], lng: u[1] }) * 1000 >= 15) o.recorrido = [...rec, [Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6] as [number, number]].slice(-400)
+      }
+      // v7.1: a ~100 m del destino el GPS marca la llegada solo
+      if (o.status === 'en_camino' && !o.llegada_at && o.delivery_lat != null && o.delivery_lng != null && haversineKm({ lat, lng }, { lat: o.delivery_lat, lng: o.delivery_lng }) * 1000 <= 100) {
+        if (this.marcarLlegadaReparto(o)) res = 'llego'
+      }
+    }
     this.save()
+    return this.delay(res, 30)
+  }
+  /** v7.1 · llegada del repartidor: aviso (con vibración) al comensal y a la mamita, una sola vez */
+  private marcarLlegadaReparto(o: Order) {
+    if (o.status !== 'en_camino' || o.llegada_at) return false
+    o.llegada_at = new Date().toISOString()
+    const quien = o.repartidor_nombre || 'El repartidor'
+    this.notify(o.comensal_id, `📍 ¡Tu pedido llegó! · ${o.code}`, `${quien} ya está en tu dirección con tu almuerzo de ${o.mamita_name}. ¡Sal a recibirlo! Cuando lo tengas, toca «Ya me entregaron».`, o.id, 'llegada')
+    this.notify(o.mamita_id, '📍 El repartidor llegó donde el comensal', `${quien} ya está en la dirección del pedido ${o.code}.`, o.id, 'repartidor_llego')
+    return true
+  }
+  async repartidorLlegue(orderId: string, u: Ubicacion) {
+    const yo = this.repartidorYo()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.repartidor_id !== yo.id) throw new Error('NO_ES_TU_PEDIDO')
+    if (o.status !== 'en_camino') throw new Error('PRIMERO_RECOGI')
+    const p = this.ubic(u)
+    if (p) { o.repartidor_lat = p.lat; o.repartidor_lng = p.lng; o.posicion_at = new Date().toISOString() }
+    this.marcarLlegadaReparto(o)
+    this.save()
+    await this.delay(null)
+  }
+  async comensalPagarDelivery(orderId: string, ref: string, codigo: string) {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.comensal_id !== me.id) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.mode !== 'delivery' || !o.delivery_aliado) throw new Error('SIN_DELIVERY_ALIADO')
+    if (['reservado', 'cancelado', 'rechazado', 'expirado'].includes(o.status)) throw new Error('ESTADO_INVALIDO')
+    if (o.delivery_pagado_at) throw new Error('DELIVERY_YA_PAGADO')
+    if (!ref || ref.length < 5) throw new Error('FALTA_CONSTANCIA')
+    const cod = codigo.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+    if (cod.length < 3 || cod.length > 20) throw new Error('FALTA_CODIGO_PAGO')
+    o.delivery_voucher_url = ref; o.delivery_codigo_pago = cod; o.delivery_pagado_at = new Date().toISOString()
+    if (o.repartidor_id) this.notify(o.repartidor_id, `💸 ¡Te llegó el pago del delivery! · ${o.code}`, `${o.comensal_name.split(' ')[0]} te pagó ${soles(o.tarifa_delivery ?? o.delivery_cost)} por Yape/Plin. Código: ${cod}. Mira la constancia en «En ruta».`, o.id, 'delivery_pagado')
+    this.save()
+    await this.delay(null)
+  }
+  async comensalConfirmarRecibido(orderId: string) {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.comensal_id !== me.id) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.mode !== 'delivery') throw new Error('SIN_DELIVERY_ALIADO')
+    if (o.recibido_comensal_at) throw new Error('YA_CONFIRMADO')
+    if (!['listo', 'en_camino', 'entregado'].includes(o.status)) throw new Error('AUN_NO_LLEGA')
+    o.recibido_comensal_at = new Date().toISOString()
+    const nombre = o.comensal_name.split(' ')[0]
+    if (o.status !== 'entregado') {
+      // v7.2 · el repartidor no marcó «Entregué»: la confirmación del comensal cierra el pedido
+      this.cerrarComoEntregado(o, `Entrega confirmada por ${nombre}`)
+      this.notify(o.comensal_id, `🎉 ¡Pedido entregado! · ${o.code}`, 'Confirmaste que recibiste tu pedido. ¡Buen provecho! Cuéntanos qué tal estuvo.', o.id, 'estado_entregado')
+      this.save(); await this.delay(null); return
+    }
+    this.notify(o.mamita_id, `🙋 ${nombre} ya recibió su pedido · ${o.code}`, `El comensal confirmó que le entregaron el pedido ${o.code}.`, o.id, 'comensal_recibio')
+    if (o.repartidor_id) this.notify(o.repartidor_id, `🙋 El comensal confirmó que recibió el pedido · ${o.code}`, `${nombre} ya tiene su almuerzo.`, o.id, 'comensal_recibio')
+    this.save()
+    await this.delay(null)
+  }
+  /** «05/12/2026 a las 12:55 p. m.» */
+  private fechaHoraLima(d = new Date()) {
+    const f = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', day: '2-digit', month: '2-digit', year: 'numeric' }).format(d)
+    const h = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit', hour12: true }).format(d).replace('AM', 'a. m.').replace('PM', 'p. m.')
+    return `${f} a las ${h}`
+  }
+  async repartidorFotoEntrega(orderId: string, ref: string) {
+    const yo = this.repartidorYo()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.repartidor_id !== yo.id) throw new Error('NO_ES_TU_PEDIDO')
+    if (!['en_camino', 'entregado'].includes(o.status)) throw new Error('PRIMERO_RECOGI')
+    if (o.status === 'entregado' && o.hora_entrega && Date.now() - Date.parse(o.hora_entrega) > 86400_000) throw new Error('FOTO_FUERA_DE_TIEMPO')
+    if (!ref || ref.length < 5) throw new Error('FALTA_FOTO')
+    o.foto_entrega_url = ref; o.foto_entrega_at = new Date().toISOString()
+    const cuando = this.fechaHoraLima()
+    this.notify(o.comensal_id, `📸 Foto de entrega · ${o.code}`, `${yo.full_name} dejó tu pedido el ${cuando} Toca para ver la foto.`, o.id, 'foto_entrega')
+    this.notify(o.mamita_id, `📸 Foto de entrega · ${o.code}`, `${yo.full_name} entregó tu pedido ${o.code} el ${cuando} Toca para ver la foto.`, o.id, 'foto_entrega')
+    for (const a of this.db.users.filter((x) => x.profile.role === 'admin')) this.notify(a.profile.id, `📸 Foto de entrega · ${o.code}`, `${yo.full_name} (${yo.aliado === 'nodo' ? 'Nodo Delivery' : 'DeliBoy'}) entregó el pedido ${o.code} de ${o.mamita_name} a ${o.comensal_name.split(' ')[0]} el ${cuando}`, o.id, 'foto_entrega')
+    this.save()
+    await this.delay(null)
+  }
+  async mamitaConfirmarEntrega(orderId: string) {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.mamita_id !== me.id) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.status !== 'entregado') throw new Error('AUN_NO_ENTREGADO')
+    if (o.entrega_mamita_at) throw new Error('YA_CONFIRMADO')
+    o.entrega_mamita_at = new Date().toISOString()
+    this.notify(o.comensal_id, `✅ ${o.mamita_name.split(' ')[0]} confirmó la entrega · ${o.code}`, 'La mamita también marcó tu pedido como entregado. ¡Gracias por pedir en MAMAYS! ❤️', o.id, 'mamita_confirmo')
+    this.save()
+    await this.delay(null)
   }
   private tramoDe(zona?: string) { return zona === 'naranja' ? 1 : zona === 'verde' ? 2 : zona === 'azul' || zona === 'amarilla' ? 3 : zona === 'muy_alejada' ? 4 : null }
   private ubic(u: Ubicacion) { return u && Math.abs(u.lat) <= 90 && Math.abs(u.lng) <= 180 ? { lat: Math.round(u.lat * 1e6) / 1e6, lng: Math.round(u.lng * 1e6) / 1e6 } : null }
@@ -857,7 +1045,7 @@ export class LocalApi implements Api {
           zona_comensal: o.delivery_zona ?? '', zona_comensal_texto: c?.zone ?? '', tramo: o.tramo ?? this.tramoDe(o.delivery_zona),
           tarifa: o.tarifa_delivery ?? o.delivery_cost, hora_limite: '12:30 a 1:30 p. m.', platos: o.items.reduce((a, i) => a + i.qty, 0),
           listo_at: o.hora_listo ?? [...o.history].reverse().find((h) => h.status === 'listo')?.at ?? null,
-          estado: o.status, puede_tomar: o.status === 'listo',
+          estado: o.status, puede_tomar: o.status === 'listo', delivery_pagado: !!o.delivery_pagado_at,
           km: this.kmAprox(m?.home_lat ?? m?.lat ?? null, m?.home_lng ?? m?.lng ?? null, o.delivery_lat ?? null, o.delivery_lng ?? null),
           cocina_aprox: (m?.home_lat ?? m?.lat) != null ? { lat: Math.round((m!.home_lat ?? m!.lat)! * 1000) / 1000, lng: Math.round((m!.home_lng ?? m!.lng)! * 1000) / 1000 } : null,
           destino_aprox: o.delivery_lat != null && o.delivery_lng != null ? { lat: Math.round(o.delivery_lat * 100) / 100, lng: Math.round(o.delivery_lng * 100) / 100 } : null,
@@ -874,6 +1062,7 @@ export class LocalApi implements Api {
     if (o.status !== 'listo' || o.mode !== 'delivery' || o.delivery_aliado !== yo.aliado) throw new Error('PEDIDO_NO_DISPONIBLE')
     o.repartidor_id = yo.id; o.repartidor_nombre = yo.full_name; o.tomado_at = new Date().toISOString()
     this.notify(o.mamita_id, '🛵 Un repartidor va por tu pedido', `${yo.full_name} (${yo.aliado === 'nodo' ? 'Nodo Delivery' : 'DeliBoy'}) recogerá el pedido ${o.code}.`, o.id, 'repartidor_tomo')
+    if (o.delivery_pagado_at) this.notify(yo.id, `💸 El pago del delivery ya llegó · ${o.code}`, `El comensal ya te pagó ${soles(o.tarifa_delivery ?? o.delivery_cost)} (código ${o.delivery_codigo_pago}). Mira la constancia en «En ruta».`, o.id, 'delivery_pagado')
     this.save()
     await this.delay(null)
   }
@@ -889,6 +1078,9 @@ export class LocalApi implements Api {
       comensal_lat: o.delivery_lat ?? null, comensal_lng: o.delivery_lng ?? null, zona_comensal: o.delivery_zona ?? '', notas: o.notes,
       tramo: o.tramo ?? this.tramoDe(o.delivery_zona), tarifa: o.tarifa_delivery ?? o.delivery_cost, tomado_at: o.tomado_at ?? null, hora_recojo: o.hora_recojo ?? null,
       platos: o.items.reduce((a, i) => a + i.qty, 0),
+      delivery_pagado_at: o.delivery_pagado_at ?? null, delivery_codigo_pago: o.delivery_codigo_pago ?? '', delivery_voucher: o.delivery_voucher_url ?? '',
+      llegada_at: o.llegada_at ?? null, recibido_comensal_at: o.recibido_comensal_at ?? null,
+      foto_entrega: o.foto_entrega_url ?? '', foto_entrega_at: o.foto_entrega_at ?? null,
     }
     return this.delay(r)
   }
@@ -912,14 +1104,15 @@ export class LocalApi implements Api {
     const yo = this.repartidorYo()
     const o = this.db.orders.find((x) => x.id === orderId)
     if (!o || o.repartidor_id !== yo.id) throw new Error('NO_ES_TU_PEDIDO')
+    if (o.status === 'entregado') { o.ubicacion_entrega = o.ubicacion_entrega ?? this.ubic(u); this.save(); await this.delay(null); return } // v7.2: el comensal ya confirmó
     if (o.status !== 'en_camino' || !o.hora_recojo) throw new Error('PRIMERO_RECOGI')
     const now = new Date().toISOString()
-    o.status = 'entregado'; o.hora_entrega = now; o.ubicacion_entrega = this.ubic(u)
+    o.status = 'entregado'; o.hora_entrega = now; o.ubicacion_entrega = this.ubic(u); o.llegada_at = o.llegada_at ?? now
     o.history.push({ status: 'entregado', at: now, reason: `Entregado por ${yo.full_name}` })
     o.comision = comisionDe(o.subtotal, this.db.config.comision_pct)
     this.abonarMonedasPedido(o)
-    this.notify(o.comensal_id, `🎉 ¡Pedido entregado! · ${o.code}`, `¡Buen provecho! Cuéntanos qué tal estuvo: califica a ${o.mamita_name}.`, o.id, 'estado_entregado')
-    this.notify(o.mamita_id, '✅ Pedido entregado', `${yo.full_name} entregó el pedido ${o.code}.`, o.id, 'repartidor_entrego')
+    this.notify(o.comensal_id, `🎉 ¡Pedido entregado! · ${o.code}`, `${yo.full_name} marcó tu pedido como entregado. ¡Buen provecho! Cuéntanos qué tal estuvo: califica a ${o.mamita_name}.`, o.id, 'estado_entregado')
+    this.notify(o.mamita_id, `✅ El repartidor entregó el pedido · ${o.code}`, `${yo.full_name} entregó el pedido ${o.code}. Confírmalo tocando «Pedido entregado».`, o.id, 'repartidor_entrego')
     this.save()
     await this.delay(null)
   }
@@ -935,13 +1128,22 @@ export class LocalApi implements Api {
     this.save()
     await this.delay(null)
   }
+  async repartidorPagos(dias: number) {
+    const yo = this.repartidorYo()
+    const desde = Date.now() - Math.max(1, Math.min(dias, 90)) * 86400_000
+    const out: PagoRecibido[] = this.db.orders
+      .filter((o) => o.repartidor_id === yo.id && o.delivery_pagado_at && Date.parse(o.delivery_pagado_at) >= desde)
+      .sort((a, b) => (b.delivery_pagado_at ?? '').localeCompare(a.delivery_pagado_at ?? ''))
+      .map((o) => ({ id: o.id, code: o.code, comensal: o.receiver_name?.trim() || 'Comensal', monto: o.tarifa_delivery ?? o.delivery_cost ?? 0, codigo: o.delivery_codigo_pago ?? '', pagado_at: o.delivery_pagado_at!, voucher: o.delivery_voucher_url ?? '', status: o.status, zona: o.delivery_zona ?? '' }))
+    return this.delay(out)
+  }
   async repartidorHistorial(dias: number) {
     const yo = this.repartidorYo()
     const desde = Date.now() - Math.max(1, Math.min(dias, 60)) * 86400_000
     const out: EntregaHist[] = this.db.orders
       .filter((o) => o.repartidor_id === yo.id && o.status === 'entregado' && o.hora_entrega && Date.parse(o.hora_entrega) >= desde)
       .sort((a, b) => (b.hora_entrega ?? '').localeCompare(a.hora_entrega ?? ''))
-      .map((o) => ({ id: o.id, code: o.code, mamita: this.seudonimo(o.mamita_name), zona_comensal: o.delivery_zona ?? '', hora_recojo: o.hora_recojo ?? null, hora_entrega: o.hora_entrega ?? null, tarifa: o.tarifa_delivery ?? o.delivery_cost, tramo: o.tramo ?? null, a_tiempo: this.aTiempo(o.hora_entrega) }))
+      .map((o) => ({ id: o.id, code: o.code, mamita: this.seudonimo(o.mamita_name), zona_comensal: o.delivery_zona ?? '', hora_recojo: o.hora_recojo ?? null, hora_entrega: o.hora_entrega ?? null, tarifa: o.tarifa_delivery ?? o.delivery_cost, tramo: o.tramo ?? null, a_tiempo: this.aTiempo(o.hora_entrega), pagado: !!o.delivery_pagado_at, comensal_confirmo: !!o.recibido_comensal_at, mamita_confirmo: !!o.entrega_mamita_at }))
     return this.delay(out)
   }
   async repartidorResumen() {
@@ -966,6 +1168,10 @@ export class LocalApi implements Api {
       repartidores: reps,
       reportes: (this.db.reportesReparto ?? []).map((x) => ({ id: x.id, code: this.db.orders.find((o) => o.id === x.order_id)?.code ?? '', motivo: x.motivo, nota: x.nota, resuelto: x.resuelto, repartidor: this.db.users.find((u) => u.profile.id === x.repartidor_id)?.profile.full_name ?? '', created_at: x.created_at })),
       entregas_aliados: ent.length, entregas_a_tiempo: ent.filter((o) => this.aTiempo(o.hora_entrega)).length,
+      fotos_entrega: this.db.orders.filter((o) => o.foto_entrega_url && o.foto_entrega_at).sort((a, b) => (b.foto_entrega_at ?? '').localeCompare(a.foto_entrega_at ?? '')).map((o) => ({
+        id: o.id, code: o.code, foto: o.foto_entrega_url!, foto_at: o.foto_entrega_at!, hora_entrega: o.hora_entrega ?? null, repartidor: o.repartidor_nombre ?? '', aliado: o.delivery_aliado ?? '',
+        mamita: o.mamita_name, comensal: o.comensal_name, direccion: o.delivery_address, recibido_comensal_at: o.recibido_comensal_at ?? null, entrega_mamita_at: o.entrega_mamita_at ?? null,
+      })),
     }
     return this.delay(r)
   }
@@ -1213,21 +1419,24 @@ export class LocalApi implements Api {
     if (!ok(input.mamita.rating) || input.dishes.some((d) => !ok(d.rating))) throw new Error('VALORACION_INVALIDA')
     if (input.dishes.some((d) => !o.items.some((i) => i.dish_id === d.dish_id))) throw new Error('PLATO_NO_ESTA_EN_EL_PEDIDO')
     const now = new Date().toISOString()
-    const base = { mamita_id: o.mamita_id, order_id: o.id, author_id: me.id, author_name: me.full_name, verified: true, reply: '', replied_at: null, created_at: now }
+    const base = { mamita_id: o.mamita_id, order_id: o.id, author_id: me.id, author_name: me.full_name, verified: true, reply: '', replied_at: null, created_at: now, moderacion: 'pendiente' as const }
     this.db.reviews.unshift({ ...base, id: uid(), kind: 'mamita', dish_id: null, rating: input.mamita.rating, body: input.mamita.body.slice(0, 500) },
       ...input.dishes.map((d) => ({ ...base, id: uid(), kind: 'dish' as const, dish_id: d.dish_id, rating: d.rating, body: d.body.slice(0, 500) })))
     o.rating = input.mamita.rating; o.review = input.mamita.body.slice(0, 400)
-    this.notify(o.mamita_id, `Nueva calificación ★${o.rating}`, `${o.comensal_name} calificó su pedido ${o.code}.`, o.id)
+    // v7.1: queda PENDIENTE DE APROBACIÓN; a la mamita se le avisa cuando la administradora la aprueba
+    const cuerpo = input.mamita.body.trim()
+    for (const a of this.db.users.filter((u) => u.profile.role === 'admin')) this.notify(a.profile.id, `🍲 Nueva calificación por aprobar · ${o.code}`,
+      `${o.comensal_name} calificó con ${o.rating} ${o.rating === 1 ? 'ollita' : 'ollitas'} a ${o.mamita_name}${cuerpo ? `: «${cuerpo.slice(0, 80)}»` : '.'}`, o.id, 'resena_pendiente')
     this.log(me.id, 'calificacion_mamita', o.mamita_id, { valor: input.mamita.rating, pedido: o.id })
     for (const d of input.dishes) this.log(me.id, 'calificacion_dish', d.dish_id, { valor: d.rating, pedido: o.id })
     this.abonar(me.id, 5, 'resena', `Calificaste el pedido ${o.code}`, o.id)
-    if (o.rating === 5) this.abonar(o.mamita_id, 10, 'cinco_estrellas', `★5 en el pedido ${o.code}`, o.id)
+    if (o.rating === 5) this.abonar(o.mamita_id, 10, 'cinco_estrellas', `5 ollitas en el pedido ${o.code}`, o.id)
     this.save()
   }
   async listReviews(f: { dishId?: string; mamitaId?: string }) {
     let yo: Profile | null = null; try { yo = this.me() } catch { /* visitante */ }
     const r = this.db.reviews.filter((x) => (f.dishId ? x.dish_id === f.dishId : true) && (f.mamitaId ? x.mamita_id === f.mamitaId : true)
-      && (!x.oculta || x.author_id === yo?.id || yo?.role === 'admin'))
+      && ((!x.oculta && aprobada(x)) || x.author_id === yo?.id || yo?.role === 'admin'))
     return this.delay([...r].sort((a, b) => b.created_at.localeCompare(a.created_at)), 60)
   }
   async addComment(dishId: string, body: string) {
@@ -1241,8 +1450,8 @@ export class LocalApi implements Api {
     if (hoy.length >= 10) throw new Error('DEMASIADOS_COMENTARIOS')
     const verified = this.db.orders.some((o) => o.comensal_id === me.id && o.status === 'entregado' && o.items.some((i) => i.dish_id === dishId))
     this.db.reviews.unshift({ id: uid(), kind: 'comment', dish_id: dishId, mamita_id: d.mamita_id, order_id: null, author_id: me.id,
-      author_name: me.full_name, rating: null, body: body.trim().slice(0, 500), verified, reply: '', replied_at: null, created_at: new Date().toISOString() })
-    this.notify(d.mamita_id, `Nuevo comentario en ${d.name}`, `${me.full_name}: ${body.trim().slice(0, 80)}`, null)
+      author_name: me.full_name, rating: null, body: body.trim().slice(0, 500), verified, reply: '', replied_at: null, created_at: new Date().toISOString(), moderacion: 'pendiente' })
+    for (const a of this.db.users.filter((u) => u.profile.role === 'admin')) this.notify(a.profile.id, '💬 Nuevo comentario por aprobar', `${me.full_name} en ${d.name}: «${body.trim().slice(0, 80)}»`, null, 'resena_pendiente')
     this.log(me.id, 'comentario', dishId)
     this.save()
   }
@@ -1574,7 +1783,7 @@ export class LocalApi implements Api {
       rating: prom(this.db.reviews.filter((r) => r.kind === 'dish' && r.dish_id === d.id).map((r) => r.rating!)),
       vendidos: this.db.orders.filter(ent).flatMap((o) => o.items).filter((i) => i.dish_id === d.id).reduce((a, i) => a + i.qty, 0),
     }))
-    const resenas = [...this.db.reviews].sort((a, b) => Number(!!b.reportada) - Number(!!a.reportada) || b.created_at.localeCompare(a.created_at)).slice(0, 300).map((r) => ({
+    const resenas = [...this.db.reviews].filter(aprobada).sort((a, b) => Number(!!b.reportada) - Number(!!a.reportada) || b.created_at.localeCompare(a.created_at)).slice(0, 300).map((r) => ({
       id: r.id, kind: r.kind, rating: r.rating, body: r.body, reply: r.reply, author_name: r.author_name, mamita_name: perfiles.get(r.mamita_id)?.full_name ?? '',
       dish_name: r.dish_id ? nombres.get(r.dish_id) ?? null : null, verified: r.verified, oculta: !!r.oculta, reportada: !!r.reportada,
       motivo_reporte: (r as Review & { motivo_reporte?: string }).motivo_reporte ?? '', created_at: r.created_at,
@@ -1636,6 +1845,112 @@ export class LocalApi implements Api {
     } else throw new Error('ACCION_INVALIDA')
     this.logAdmin(`plato_${accion}`, objetivo, { nota: n })
     this.save()
+  }
+  async adminCalificaciones(): Promise<AdminCalificaciones> {
+    this.soloAdmin()
+    const nombre = (id: string) => this.db.users.find((u) => u.profile.id === id)?.profile.full_name ?? ''
+    const items: CalificacionAdmin[] = this.db.reviews.filter((r) => r.kind === 'mamita' || r.kind === 'comment').map((r) => ({
+      id: r.id, kind: r.kind as 'mamita' | 'comment', rating: r.rating, body: r.body, author_name: r.author_name, mamita_name: nombre(r.mamita_id),
+      dish_name: r.dish_id ? this.db.dishes.find((d) => d.id === r.dish_id)?.name ?? null : null,
+      order_code: r.order_id ? this.db.orders.find((o) => o.id === r.order_id)?.code ?? null : null, created_at: r.created_at,
+      moderacion: r.moderacion ?? 'aprobado', moderado_at: r.moderado_at ?? null, motivo_rechazo: r.motivo_rechazo ?? '',
+      platos: r.kind === 'mamita' && r.order_id ? this.db.reviews.filter((x) => x.kind === 'dish' && x.order_id === r.order_id).map((x) => ({ dish_name: this.db.dishes.find((d) => d.id === x.dish_id)?.name ?? '', rating: x.rating ?? 0, body: x.body })) : [],
+    })).sort((a, b) => Number(b.moderacion === 'pendiente') - Number(a.moderacion === 'pendiente') || b.created_at.localeCompare(a.created_at)).slice(0, 300)
+    const ms = this.db.reviews.filter((r) => r.kind === 'mamita')
+    const ap = ms.filter(aprobada)
+    const dist: Record<string, number> = {}
+    for (let k = 1; k <= 5; k++) dist[String(k)] = ap.filter((r) => r.rating === k).length
+    return this.delay({ items, resumen: {
+      promedio: ap.length ? Math.round((ap.reduce((a, r) => a + (r.rating ?? 0), 0) / ap.length) * 100) / 100 : null,
+      aprobadas: ap.length, pendientes: this.db.reviews.filter((r) => (r.kind === 'mamita' || r.kind === 'comment') && r.moderacion === 'pendiente').length,
+      rechazadas: ms.filter((r) => r.moderacion === 'rechazado').length, distribucion: dist } })
+  }
+  async adminModerarResena(id: string, decision: 'aprobar' | 'rechazar', motivo = '') {
+    this.soloAdmin()
+    if (!['aprobar', 'rechazar'].includes(decision)) throw new Error('ACCION_INVALIDA')
+    const v = this.db.reviews.find((x) => x.id === id)
+    if (!v) throw new Error('RESENA_NO_EXISTE')
+    const estado = decision === 'aprobar' ? 'aprobado' : 'rechazado'
+    const m = motivo.trim().slice(0, 200) || (estado === 'rechazado' ? 'No cumple las normas de la comunidad de MAMAYS.' : '')
+    const now = new Date().toISOString()
+    for (const r of this.db.reviews.filter((x) => x.id === id || (v.kind === 'mamita' && v.order_id && x.order_id === v.order_id && x.kind === 'dish'))) {
+      r.moderacion = estado; r.moderado_at = now; r.motivo_rechazo = estado === 'rechazado' ? m : ''
+    }
+    const code = v.order_id ? this.db.orders.find((o) => o.id === v.order_id)?.code : undefined
+    this.logAdmin(`resena_${decision}`, `${v.author_name}${code ? ` · ${code}` : ''}: «${v.body.slice(0, 60)}»`, { estrellas: v.rating, motivo: m })
+    if (estado === 'aprobado') {
+      this.notify(v.author_id, '✅ Tu comentario fue aprobado', v.rating != null ? `Tu calificación de ${v.rating} ${v.rating === 1 ? 'ollita' : 'ollitas'} ya se ve en MAMAYS. ¡Gracias por compartir tu experiencia!` : 'Tu comentario ya se ve en MAMAYS. ¡Gracias por compartir tu experiencia!', v.order_id, 'resena_aprobada')
+      const plato = v.dish_id ? this.db.dishes.find((d) => d.id === v.dish_id)?.name : undefined
+      this.notify(v.mamita_id, v.kind === 'comment' ? `Nuevo comentario en ${plato ?? 'tu platito'}` : `Nueva calificación: ${v.rating} ollitas`,
+        v.kind === 'comment' ? `${v.author_name}: ${v.body.slice(0, 80)}` : `${v.author_name} calificó su pedido${code ? ` ${code}` : ''}.`, v.order_id, 'resena_publicada')
+    } else this.notify(v.author_id, 'Tu comentario no fue publicado', m, v.order_id, 'resena_rechazada')
+    this.save()
+    await this.delay(null)
+  }
+  async adminAlertaRevisarAhora() {
+    this.soloAdmin()
+    const destino = this.db.users.filter((u) => ['comensal', 'mamita'].includes(u.profile.role) && (u.profile.estado_cuenta ?? 'activa') === 'activa')
+    for (const u of destino) this.notify(u.profile.id, '⏰ ¡Revisa tus pedidos!', u.profile.role === 'mamita'
+      ? 'Aviso de MAMAYS: revisa tus pedidos y organiza la preparación. Los pedidos siguen abiertos.'
+      : 'Aviso de MAMAYS: revisa tus pedidos. Los pedidos siguen abiertos: aún puedes pedir tu almuerzo.', null, 'alerta_1130')
+    this.logAdmin('alerta_1130_enviar', 'Alerta «¡Revisa tus pedidos!»', { personas: destino.length })
+    this.save(); return this.delay(destino.length)
+  }
+  /* ---------- v7.1 · reclamos ---------- */
+  private get reclamos(): Reclamo[] { return (this.db.reclamos ??= []) }
+  async reportarProblema(orderId: string, categoria: CategoriaReclamo, comentario: string, fotoRef: string) {
+    const me = this.me()
+    const o = this.db.orders.find((x) => x.id === orderId)
+    if (!o || o.comensal_id !== me.id) throw new Error('PEDIDO_NO_EXISTE')
+    if (o.status !== 'entregado') throw new Error('AUN_NO_ENTREGADO')
+    if (!['tarde', 'frio', 'incompleto', 'otro'].includes(categoria)) throw new Error('ELIGE_PROBLEMA')
+    const com = comentario.trim().slice(0, 500)
+    if (categoria === 'otro' && com.length < 3) throw new Error('FALTA_COMENTARIO')
+    if (this.reclamos.some((r) => r.order_id === orderId)) throw new Error('RECLAMO_YA_ENVIADO')
+    const r: Reclamo = { id: uid(), order_id: o.id, order_code: o.code, comensal_id: me.id, comensal_name: o.comensal_name, mamita_id: o.mamita_id, mamita_name: o.mamita_name,
+      categoria, comentario: com, foto_url: fotoRef || '', estado: 'pendiente', respuesta: '', solucion: '', solucion_detalle: '', respondido_at: null, cerrado_at: null, created_at: new Date().toISOString() }
+    this.reclamos.unshift(r)
+    const cat = CATEGORIAS_RECLAMO.find((c) => c.k === categoria)!
+    for (const a of this.db.users.filter((u) => u.profile.role === 'admin')) this.notify(a.profile.id, `⚠️ Nuevo reclamo · ${o.code}`,
+      `${o.comensal_name}: ${cat.emoji} ${cat.t}${com ? ` — «${com.slice(0, 80)}»` : ''}. Respóndele hoy antes de las 6:00 p. m.`, o.id, 'reclamo_nuevo')
+    this.save()
+    return this.delay(r.id)
+  }
+  async misReclamos() { const me = this.me(); return this.delay(this.reclamos.filter((r) => r.comensal_id === me.id)) }
+  async adminReclamos(): Promise<AdminReclamos> {
+    this.soloAdmin()
+    const items = [...this.reclamos].sort((a, b) => Number(b.estado === 'pendiente') - Number(a.estado === 'pendiente') || b.created_at.localeCompare(a.created_at))
+    return this.delay({ items, resumen: { pendientes: items.filter((r) => r.estado === 'pendiente').length, respondidos: items.filter((r) => r.estado === 'respondido').length, cerrados: items.filter((r) => r.estado === 'cerrado').length, total: items.length } })
+  }
+  async adminResponderReclamo(id: string, respuesta: string, solucion: SolucionReclamo, detalle: string) {
+    this.soloAdmin()
+    const r = this.reclamos.find((x) => x.id === id)
+    if (!r) throw new Error('RECLAMO_NO_EXISTE')
+    if (r.estado === 'cerrado') throw new Error('RECLAMO_CERRADO')
+    const resp = respuesta.trim().slice(0, 800), det = detalle.trim().slice(0, 300)
+    if (resp.length < 5) throw new Error('FALTA_RESPUESTA')
+    if (!SOLUCIONES_RECLAMO.some((s) => s.k === solucion)) throw new Error('ELIGE_SOLUCION')
+    if (solucion === 'otra' && det.length < 3) throw new Error('FALTA_DETALLE_SOLUCION')
+    Object.assign(r, { estado: 'respondido', respuesta: resp, solucion, solucion_detalle: det, respondido_at: new Date().toISOString() })
+    const st = SOLUCIONES_RECLAMO.find((s) => s.k === solucion)!.t
+    this.notify(r.comensal_id, `💛 MAMAYS respondió tu reporte · ${r.order_code}`, `${resp} · Solución: ${st}${det ? ` (${det})` : ''}`, r.order_id, 'reclamo_respuesta')
+    this.logAdmin('reclamo_responder', `${r.order_code} · ${r.comensal_name}`, { solucion, respuesta: resp })
+    this.save(); await this.delay(null)
+  }
+  async adminCerrarReclamo(id: string) {
+    this.soloAdmin()
+    const r = this.reclamos.find((x) => x.id === id)
+    if (!r) throw new Error('RECLAMO_NO_EXISTE')
+    if (r.estado === 'cerrado') throw new Error('RECLAMO_CERRADO')
+    if (r.estado !== 'respondido') throw new Error('RESPONDE_PRIMERO')
+    r.estado = 'cerrado'; r.cerrado_at = new Date().toISOString()
+    this.notify(r.comensal_id, `✅ Tu reclamo fue atendido · ${r.order_code}`, 'Cerramos tu reporte. Gracias por ayudarnos a mejorar. MAMAYS: escuchamos, respondemos y mejoramos.', r.order_id, 'reclamo_cerrado')
+    this.logAdmin('reclamo_cerrar', `${r.order_code} · ${r.comensal_name}`, { solucion: r.solucion })
+    this.save(); await this.delay(null)
+  }
+  async miCalificacion(orderId: string) {
+    const me = this.me()
+    return this.delay(this.db.reviews.find((r) => r.order_id === orderId && r.kind === 'mamita' && r.author_id === me.id) ?? null)
   }
   async adminResena(id: string, accion: AccionResena) {
     this.soloAdmin()

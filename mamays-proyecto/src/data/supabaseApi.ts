@@ -3,8 +3,8 @@ import type { Api, ImageKind } from './api'
 import type {
   AdminDatos, AppNotification, CierreModo, EstadoPedidos, InteraccionTipo, Dish, DishView, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput, PointsEntry, Profile,
   RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto , Mensaje, Conversacion, ResultadoDelivery, TramoTarifa, EstadoEvento, Evento, EventoItem, NuevoEvento,
-  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin,
-  PedidoListo, MiRuta, EntregaHist, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion } from '../lib/types'
+  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin, AdminCalificaciones, AdminReclamos, CategoriaReclamo, Reclamo, SolucionReclamo,
+  PedidoListo, MiRuta, EntregaHist, PagoRecibido, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion } from '../lib/types'
 import { HECHOS_MAMAYS, responderLocal } from '../lib/ollitaSaber'
 import { correoDeCelular, uid } from '../lib/format'
 
@@ -23,7 +23,7 @@ const DISH_FIELDS: (keyof Dish)[] = [
 const PROFILE_EDITABLE: (keyof Profile)[] = [
   'full_name', 'phone', 'zone', 'address', 'allergies', 'other_allergies', 'preferences', 'avoid_foods',
   'public_zone_label', 'bio', 'home_description', 'show_home', 'home_photos', 'avatar_url', 'yape_name', 'yape_phone', 'lat', 'lng',
-  'onboarded', 'home_lat', 'home_lng', 'house_rules', 'bienvenida_vista', 'plin_name', 'plin_phone', 'birth_date', 'rango_edad',
+  'onboarded', 'home_lat', 'home_lng', 'house_rules', 'bienvenida_vista', 'plin_name', 'plin_phone', 'birth_date', 'rango_edad', 'video_presentacion',
 ]
 
 function mapDish(r: Record<string, unknown>): DishView {
@@ -345,7 +345,15 @@ export class SupabaseApi implements Api {
     check(await this.sb.rpc('repartidor_elegir_aliado', { p_aliado: aliado }))
     return (await this.currentProfile())!
   }
-  async repartidorPosicion(lat: number, lng: number) { check(await this.sb.rpc('repartidor_posicion', { p_lat: lat, p_lng: lng })) }
+  async repartidorPosicion(lat: number, lng: number) { return (check(await this.sb.rpc('repartidor_posicion', { p_lat: lat, p_lng: lng })) === 'llego' ? 'llego' : 'ok') as 'ok' | 'llego' }
+  async repartidorLlegue(orderId: string, u: Ubicacion) { check(await this.sb.rpc('repartidor_llegue', { p_order: orderId, p_lat: u?.lat ?? null, p_lng: u?.lng ?? null })) }
+  async comensalPagarDelivery(orderId: string, ref: string, codigo: string) { check(await this.sb.rpc('comensal_pagar_delivery', { p_order: orderId, p_voucher: ref, p_codigo: codigo })) }
+  async comensalConfirmarRecibido(orderId: string) { check(await this.sb.rpc('comensal_confirmar_recibido', { p_order: orderId })) }
+  async mamitaConfirmarEntrega(orderId: string) { check(await this.sb.rpc('mamita_confirmar_entrega', { p_order: orderId })) }
+  async repartidorFotoEntrega(orderId: string, ref: string) { check(await this.sb.rpc('repartidor_foto_entrega', { p_order: orderId, p_foto: ref })) }
+  async repartidorPagos(dias: number) {
+    return ((check(await this.sb.rpc('repartidor_pagos', { p_dias: dias })) as PagoRecibido[] | null) ?? []).map((p) => ({ ...p, monto: Number(p.monto) }))
+  }
   async repartidorHistorial(dias: number) {
     const r = check(await this.sb.rpc('repartidor_historial', { p_dias: dias })) as EntregaHist[] | null
     return (r ?? []).map((x) => ({ ...x, tarifa: Number(x.tarifa) }))
@@ -431,6 +439,23 @@ export class SupabaseApi implements Api {
   async adminCuentaEstado(id: string, estado: 'activa' | 'observada' | 'suspendida', nota = '') { check(await this.sb.rpc('admin_cuenta_estado', { p_id: id, p_estado: estado, p_nota: nota })) }
   async adminPlato(id: string, accion: AccionPlato, nota = '') { check(await this.sb.rpc('admin_plato', { p_id: id, p_accion: accion, p_nota: nota })) }
   async adminResena(id: string, accion: AccionResena) { check(await this.sb.rpc('admin_resena', { p_id: id, p_accion: accion })) }
+  async adminCalificaciones() { return check(await this.sb.rpc('admin_calificaciones')) as AdminCalificaciones }
+  async adminModerarResena(id: string, decision: 'aprobar' | 'rechazar', motivo = '') { check(await this.sb.rpc('admin_moderar_resena', { p_id: id, p_decision: decision, p_motivo: motivo })) }
+  async mamitaCerrarPedidos(cerrar: boolean) { check(await this.sb.rpc('mamita_cerrar_pedidos', { p_cerrar: cerrar })) }
+  async adminMarcarEntregado(orderId: string, nota = '') { check(await this.sb.rpc('admin_marcar_entregado', { p_order: orderId, p_nota: nota })) }
+  async adminAlertaRevisarAhora() { return Number(check(await this.sb.rpc('admin_alerta_revisar_ahora'))) }
+  async reportarProblema(orderId: string, categoria: CategoriaReclamo, comentario: string, fotoRef: string) {
+    return String(check(await this.sb.rpc('comensal_reportar_problema', { p_order: orderId, p_categoria: categoria, p_comentario: comentario, p_foto: fotoRef })))
+  }
+  async misReclamos() { return (check(await this.sb.from('reclamos').select('*').order('created_at', { ascending: false })) ?? []) as Reclamo[] }
+  async adminReclamos() { return check(await this.sb.rpc('admin_reclamos')) as AdminReclamos }
+  async adminResponderReclamo(id: string, respuesta: string, solucion: SolucionReclamo, detalle: string) {
+    check(await this.sb.rpc('admin_responder_reclamo', { p_id: id, p_respuesta: respuesta, p_solucion: solucion, p_detalle: detalle }))
+  }
+  async adminCerrarReclamo(id: string) { check(await this.sb.rpc('admin_cerrar_reclamo', { p_id: id })) }
+  async miCalificacion(orderId: string) {
+    return (check(await this.sb.from('reviews').select('*').eq('order_id', orderId).eq('kind', 'mamita').maybeSingle()) as Review | null) ?? null
+  }
   async adminGuardarBanner(b: Partial<Banner>) { return String(check(await this.sb.rpc('admin_guardar_banner', { p: b }))) }
   async adminBorrarBanner(id: string) { check(await this.sb.rpc('admin_borrar_banner', { p_id: id })) }
   async adminGuardarPremio(p: Partial<PremioAdmin>) { return String(check(await this.sb.rpc('admin_guardar_premio', { p }))) }

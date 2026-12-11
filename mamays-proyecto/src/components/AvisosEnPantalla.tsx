@@ -42,8 +42,13 @@ export function AvisosEnPantalla() {
     if (!nuevos.length) return
     nuevos.forEach((n) => { marcarMostrado(n.id); notificarSistema({ id: n.id, title: tituloLimpio(n.title), body: n.body }) })
     // v7.0: avisos importantes del reparto vibran (repartidor: pedido listo; comensal/mamá: salió, entregado)
-    if (nuevos.some((n) => ['pedido_listo', 'pedido_preparandose', 'estado_en_camino', 'repartidor_recogio', 'estado_entregado', 'repartidor_entrego', 'estado_listo'].includes(n.kind ?? ''))) vibrar([220, 100, 220])
+    // v7.1: la LLEGADA del pedido vibra fuerte (comensal y mamá); el pago del delivery y las confirmaciones también vibran
+    if (nuevos.some((n) => ['llegada', 'repartidor_llego'].includes(n.kind ?? ''))) vibrar([500, 150, 500, 150, 800])
+    else if (nuevos.some((n) => ['pedido_listo', 'pedido_preparandose', 'estado_en_camino', 'repartidor_recogio', 'estado_entregado', 'repartidor_entrego', 'estado_listo', 'delivery_pagado', 'comensal_recibio', 'mamita_confirmo', 'foto_entrega'].includes(n.kind ?? ''))) vibrar([220, 100, 220])
     setCola([nuevos[0]]) // el aviso más nuevo aparece al instante (reemplaza al anterior)
+    // v7.3 · el repartidor marcó «Recogí»: al comensal se le abre SOLA la ruta en vivo del delivery
+    const salio = profile.role === 'comensal' ? nuevos.find((x) => x.kind === 'estado_en_camino' && x.order_id) : null
+    if (salio && !location.hash.includes(`/comensal/pedidos/${salio.order_id}`)) nav(`/comensal/pedidos/${salio.order_id}?ruta=1`)
   }, [items, cargado, profile])
   const cerrar = useCallback(() => setCola((c) => c.slice(1)), [])
   const n = cola[0]
@@ -52,7 +57,7 @@ export function AvisosEnPantalla() {
   const e = etapaDeAviso(n)
   const abrir = () => {
     if (!n.order_id) return
-    nav(profile?.role === 'mamita' ? `/mamita/pedidos?o=${n.order_id}` : profile?.role === 'repartidor' ? '/repartidor' : profile?.role === 'admin' ? '/admin?s=delivery' : `/comensal/pedidos/${n.order_id}`)
+    nav(profile?.role === 'mamita' ? `/mamita/pedidos?o=${n.order_id}` : profile?.role === 'repartidor' ? '/repartidor' : profile?.role === 'admin' ? (n.kind === 'foto_entrega' ? '/admin?s=repartidores' : n.kind === 'reclamo_nuevo' ? '/admin?s=reclamos' : n.kind === 'resena_pendiente' ? '/admin?s=resenas' : '/admin?s=delivery') : `/comensal/pedidos/${n.order_id}`)
   }
   return <NotiCelular key={n.id} testid="noti-pedido" titulo={tituloLimpio(n.title)} texto={n.body} onClose={cerrar} onOpen={abrir}
     icono={<IconoEtapa tipo={e} size={46} />} fondo={COLOR_ETAPA[e]} />

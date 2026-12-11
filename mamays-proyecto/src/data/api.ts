@@ -1,8 +1,9 @@
+import { Capacitor } from '@capacitor/core'
 import type {
   AdminDatos, AppNotification, CierreModo, EstadoPedidos, InteraccionTipo, Reputacion, Dish, DishView, MamitaPublic, MisMonedas, Order, OrderStatus, PayInput, PayResult, PlaceOrderInput, PlaceOrdersInput,
   PointsEntry, Profile, RankRow, Redemption, Review, ReviewsInput, Reward, Role, SignUpInput, Contacto, Mensaje, Conversacion, ResultadoDelivery, TramoTarifa, EstadoEvento, Evento, NuevoEvento,
-  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin,
-  PedidoListo, MiRuta, EntregaHist, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion } from '../lib/types'
+  EstadoCuenta, Banner, SupervisorDatos, PedidoDetalle, AccionPlato, AccionResena, PremioAdmin, AdminCalificaciones, AdminReclamos, CategoriaReclamo, Reclamo, SolucionReclamo,
+  PedidoListo, MiRuta, EntregaHist, PagoRecibido, ResumenRepartidor, AdminRepartidores, MotivoReporte, Ubicacion } from '../lib/types'
 
 export type ImageKind = 'dish' | 'avatar' | 'home' | 'voucher'
 
@@ -95,8 +96,20 @@ export interface Api {
   /** «Reportar problema»: alerta al equipo */
   repartidorReportar(orderId: string, motivo: MotivoReporte, nota: string): Promise<void>
   /** Mientras va «En camino», la app manda la ubicación del repartidor (comensal y mamá ven el avance) */
-  repartidorPosicion(lat: number, lng: number): Promise<void>
+  repartidorPosicion(lat: number, lng: number): Promise<'ok' | 'llego'>
+  /** v7.1 · «Llegué»: avisa al comensal y a la mamita (con vibración); el GPS lo hace solo a ~100 m del destino */
+  repartidorLlegue(orderId: string, ubicacion: Ubicacion): Promise<void>
+  /** v7.1 · el comensal le envía al repartidor la constancia del pago del delivery */
+  comensalPagarDelivery(orderId: string, voucherRef: string, codigo: string): Promise<void>
+  /** v7.1 · «Ya me entregaron el pedido» (comensal) */
+  comensalConfirmarRecibido(orderId: string): Promise<void>
+  /** v7.1 · «Pedido entregado» (mamita), después de que el repartidor lo entregó */
+  mamitaConfirmarEntrega(orderId: string): Promise<void>
+  /** v7.1 · foto de evidencia de la entrega (le llega al comensal, a la mamita y al equipo con fecha y hora) */
+  repartidorFotoEntrega(orderId: string, fotoRef: string): Promise<void>
   repartidorHistorial(dias: number): Promise<EntregaHist[]>
+  /** v7.3 · constancias de pago del delivery que le mandaron los comensales (más recientes primero) */
+  repartidorPagos(dias: number): Promise<PagoRecibido[]>
   /** El repartidor elige su servicio (una sola vez): el número de Nodo solo puede ser Nodo y el de DeliBoy solo DeliBoy */
   repartidorElegirAliado(aliado: 'nodo' | 'deliboy'): Promise<Profile>
   repartidorResumen(): Promise<ResumenRepartidor>
@@ -153,6 +166,27 @@ export interface Api {
   adminCuentaEstado(id: string, estado: 'activa' | 'observada' | 'suspendida', nota?: string): Promise<void>
   adminPlato(id: string, accion: AccionPlato, nota?: string): Promise<void>
   adminResena(id: string, accion: AccionResena): Promise<void>
+  /** v7.1 · calificaciones pendientes/revisadas y promedio de satisfacción */
+  adminCalificaciones(): Promise<AdminCalificaciones>
+  /** v7.1 · aprobar o rechazar una calificación o comentario */
+  adminModerarResena(id: string, decision: 'aprobar' | 'rechazar', motivo?: string): Promise<void>
+  /** v7.1 · la administradora envía AHORA la alerta «¡Revisa tus pedidos!» (además de la automática de las 11:30) */
+  adminAlertaRevisarAhora(): Promise<number>
+  /** v7.2 · solo en la DEMO (sin Supabase): pedidos de ejemplo para practicar la cuenta del repartidor */
+  readonly demo?: boolean
+  demoPedidoRepartidor?(paso: 'listo' | 'preparando' | 'entregado' | ('listo' | 'preparando' | 'entregado')[]): Promise<void>
+  /** v7.2 · la mamita cierra sus pedidos de hoy (true) o sigue recibiendo (false) */
+  mamitaCerrarPedidos(cerrar: boolean): Promise<void>
+  /** v7.2 · la administradora cierra como «Entregado» un pedido que el repartidor no marcó */
+  adminMarcarEntregado(orderId: string, nota?: string): Promise<void>
+  /** v7.1 · la calificación que el comensal dejó en su pedido (con su estado de aprobación) */
+  miCalificacion(orderId: string): Promise<Review | null>
+  /** v7.1 · reclamos: el comensal reporta un problema de un pedido entregado (los datos del pedido se toman solos) */
+  reportarProblema(orderId: string, categoria: CategoriaReclamo, comentario: string, fotoRef: string): Promise<string>
+  misReclamos(): Promise<Reclamo[]>
+  adminReclamos(): Promise<AdminReclamos>
+  adminResponderReclamo(id: string, respuesta: string, solucion: SolucionReclamo, detalle: string): Promise<void>
+  adminCerrarReclamo(id: string): Promise<void>
   adminGuardarBanner(b: Partial<Banner>): Promise<string>
   adminBorrarBanner(id: string): Promise<void>
   adminGuardarPremio(p: Partial<PremioAdmin>): Promise<string>
@@ -284,6 +318,23 @@ export function mensajeError(e: unknown): string {
     CONTACTO_INVALIDO: 'Revisa el contacto: textos más cortos.',
     AUN_NO_SALE: 'Primero marca que el pedido salió; luego podrás avisar la llegada.',
     YA_AVISADO: 'Ya avisaste la llegada de este pedido.',
+    SIN_DELIVERY_ALIADO: 'Este pedido no es con delivery de un aliado.',
+    DELIVERY_YA_PAGADO: 'Ya enviaste el pago del delivery de este pedido.',
+    AUN_NO_LLEGA: 'Podrás confirmar cuando tu pedido esté listo o en camino.',
+    MAMITA_CERRO_HOY: 'Esta mamita ya cerró sus pedidos por hoy. ¡Vuelve mañana! 🍲',
+    SOLO_MAMITAS: 'Solo las mamitas pueden hacer esto.',
+    YA_CONFIRMADO: 'Ya confirmaste esta entrega.',
+    ELIGE_PROBLEMA: 'Elige qué pasó con tu pedido.',
+    FALTA_COMENTARIO: 'Cuéntanos brevemente qué pasó.',
+    RECLAMO_YA_ENVIADO: 'Ya enviaste un reporte de este pedido.',
+    RECLAMO_NO_EXISTE: 'Ese reclamo ya no existe.',
+    RECLAMO_CERRADO: 'Este reclamo ya está cerrado.',
+    RESPONDE_PRIMERO: 'Primero responde al cliente y registra la solución.',
+    FALTA_RESPUESTA: 'Escribe la respuesta para el cliente.',
+    ELIGE_SOLUCION: 'Elige la solución ofrecida.',
+    FALTA_DETALLE_SOLUCION: 'Describe la otra solución.',
+    FALTA_FOTO: 'Toma o elige la foto del pedido entregado.',
+    FOTO_FUERA_DE_TIEMPO: 'Ya pasó más de un día desde la entrega: no se puede agregar la foto.',
     NORMAS_INVALIDAS: 'Revisa tus normas: hasta 12, y cada una entre 3 y 120 letras.',
     VALORACION_INVALIDA: 'Elige de 1 a 5.',
     HORA_INVALIDA: 'Escribe la hora como HH:MM (por ejemplo 10:00).',
@@ -293,8 +344,9 @@ export function mensajeError(e: unknown): string {
     COMISION_MAXIMA: 'La comisión no puede ser mayor a 30 %.',
     SALDO_INSUFICIENTE: 'Aún no tienes monedas suficientes para este premio.',
     PREMIO_NO_EXISTE: 'Ese premio ya no está disponible.',
-    UBICACION_DENEGADA: 'No diste permiso de ubicación. Actívalo en Ajustes → Apps → MAMAYS → Permisos → Ubicación.',
-    UBICACION_NO_DISPONIBLE: 'No pudimos obtener tu ubicación. Activa el GPS e inténtalo de nuevo.',
+    UBICACION_DENEGADA: Capacitor.isNativePlatform() ? 'Te abrimos los ajustes: toca «Permisos» → «Ubicación» → «Permitir» y vuelve a MAMAYS.' : 'No diste permiso de ubicación: toca el candado 🔒 junto a la dirección → «Ubicación» → «Permitir».',
+    UBICACION_INSEGURA: 'Abriste MAMAYS como archivo y así el celular no da la ubicación. Ábrela desde su enlace web (https://…) o la app instalada.',
+    UBICACION_NO_DISPONIBLE: Capacitor.isNativePlatform() ? 'Tu GPS está apagado: te abrimos los ajustes, activa «Usar ubicación» y vuelve.' : 'No pudimos obtener tu ubicación. Activa el GPS e inténtalo de nuevo.',
     UBICACION_INVALIDA: 'La ubicación no es válida. Vuelve a marcarla.',
     CODIGO_INCORRECTO: `Código incorrecto.${extra ? ` Te quedan ${extra} intentos.` : ''}`,
   }

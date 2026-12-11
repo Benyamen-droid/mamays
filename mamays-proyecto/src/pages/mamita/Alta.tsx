@@ -3,8 +3,9 @@
    Una sola pantalla: sus datos para ingresar + su perfil → «❤️ Crear mi cuenta» → video → tarjetas → su panel.
    ===================================================================== */
 import { useEffect, useRef, useState } from 'react'
+import { CampoClaveNueva, errorClave, guardarEnNavegador } from '../../components/CampoClave'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { Camera, CheckCircle2, ChefHat, Clock3, Eye, EyeOff, HeartHandshake, Home, KeyRound, PlayCircle, ShieldAlert } from 'lucide-react'
+import { Camera, CheckCircle2, ChefHat, Clock3, HeartHandshake, Home, KeyRound, PlayCircle, ShieldAlert } from 'lucide-react'
 import { api, mensajeError } from '../../data'
 import { useAuth, useToast } from '../../context/AppContext'
 import { ZONAS } from '../../lib/constants'
@@ -48,7 +49,7 @@ function FormularioMamita({ nueva }: { nueva: boolean }) {
   })
   const [avatar, setAvatar] = useState<FotoLocal | null>(null)
   const [cocina, setCocina] = useState<FotoLocal[]>([])
-  const [verClave, setVerClave] = useState(false)
+  const [aceptaDatos, setAceptaDatos] = useState(!nueva)
   const [errs, setErrs] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const fotoRef = useRef<HTMLInputElement>(null)
@@ -72,7 +73,7 @@ function FormularioMamita({ nueva }: { nueva: boolean }) {
     const e: Record<string, string> = {}
     if (nueva) {
       if (!celularValido(f.phone)) e.phone = 'Escribe tu celular de 9 dígitos (empieza en 9).'
-      if (f.password.length < 6) e.password = 'Usa al menos 6 letras o números.'
+      if (errorClave(f.password)) e.password = errorClave(f.password)
       if (f.email.trim() && !emailValido(f.email)) e.email = 'Revisa tu correo (ej. maria@gmail.com) o déjalo vacío.'
     }
     if (f.full_name.trim().split(/\s+/).length < 2) e.full_name = 'Escribe tu nombre y apellido.'
@@ -82,6 +83,7 @@ function FormularioMamita({ nueva }: { nueva: boolean }) {
     if (f.address.trim().length < 5) e.address = 'Escribe tu dirección (nunca se muestra en tu perfil).'
     if (f.bio.trim().length < 20) e.bio = 'Cuéntanos un poquito más (al menos 20 letras).'
     if (f.home_description.trim().length < 10) e.home_description = 'Cuéntanos cómo es tu cocina (al menos 10 letras).'
+    if (!aceptaDatos) e.acepta = 'Para crear tu cuenta, acepta el tratamiento de tus datos.'
     setErrs(e)
     return Object.keys(e).length === 0
   }
@@ -101,6 +103,8 @@ function FormularioMamita({ nueva }: { nueva: boolean }) {
         })
         if (r.needsConfirmation) r.profile = await api.signIn(acceso, f.password)
         cuentaCreada = true
+        // en la página web, el navegador ofrece guardar su celular y contraseña
+        guardarEnNavegador(f.phone.replace(/\D/g, ''), f.password, f.full_name.trim())
       }
       const avatar_url = avatar ? await api.uploadImage('avatar', await comprimirImagen(avatar.file, 600, 0.8)) : (p?.avatar_url ?? '')
       const subidas: string[] = []
@@ -153,12 +157,7 @@ function FormularioMamita({ nueva }: { nueva: boolean }) {
             <Field label="Número de celular" error={errs.phone} hint="Este será tu número para ingresar a MAMAYS.">
               <input className="field-input" inputMode="tel" autoComplete="tel" placeholder="Ej. 987 654 321" value={f.phone} onChange={(e) => set('phone', e.target.value)} data-testid="mama-celular" />
             </Field>
-            <Field label="Contraseña" error={errs.password} hint="Crea una contraseña que puedas recordar.">
-              <div className="relative">
-                <input className="field-input pr-12" type={verClave ? 'text' : 'password'} autoComplete="new-password" value={f.password} onChange={(e) => set('password', e.target.value)} data-testid="mama-clave" />
-                <button type="button" onClick={() => setVerClave(!verClave)} aria-label={verClave ? 'Ocultar contraseña' : 'Mostrar contraseña'} className="absolute right-3 top-1/2 -translate-y-1/2 text-gris">{verClave ? <EyeOff size={18} /> : <Eye size={18} />}</button>
-              </div>
-            </Field>
+            <CampoClaveNueva value={f.password} onChange={(v) => set('password', v)} error={errs.password} usuario={f.phone.replace(/\D/g, '')} />
             <Field label="Correo electrónico para recuperar tu contraseña" optional error={errs.email} hint="Si olvidas tu contraseña, te enviamos un código a este correo.">
               <input className="field-input" type="email" inputMode="email" autoComplete="email" placeholder="Ej. maria@gmail.com" value={f.email} onChange={(e) => set('email', e.target.value)} data-testid="mama-correo" />
             </Field>
@@ -219,6 +218,15 @@ function FormularioMamita({ nueva }: { nueva: boolean }) {
       </div>
 
       <div className="sticky bottom-0 -mx-5 mt-5 bg-gradient-to-t from-white via-white to-white/0 px-5 pb-5 pt-6">
+        {nueva && (
+          <div className="mb-3">
+            <label className={`flex items-start gap-3 rounded-[16px] border-[1.5px] bg-white p-3 text-[14.5px] text-tinta ${errs.acepta && !aceptaDatos ? 'border-[#E04848]' : 'border-borde'}`}>
+              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[#D80062]" checked={aceptaDatos} onChange={(e) => setAceptaDatos(e.target.checked)} data-testid="acepta-datos" />
+              <span>Acepto el tratamiento de mis datos para usar MAMAYS.</span>
+            </label>
+            {errs.acepta && !aceptaDatos && <p className="mt-1 text-[12.5px] font-semibold text-[#b42323]" role="alert">{errs.acepta}</p>}
+          </div>
+        )}
         <Button onClick={crear} loading={busy} data-testid="crear-cuenta-mamita">{nueva ? '❤️ Crear mi cuenta' : '❤️ Guardar y comenzar'}</Button>
         <p className="mt-2 text-center text-[12px] text-gris">Tu dirección y tus datos de contacto solo los ve el equipo de MAMAYS.</p>
       </div>

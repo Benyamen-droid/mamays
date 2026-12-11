@@ -210,3 +210,20 @@ export const PAGO_MAMAYS = {
 }
 /** Alerta diaria para que las mamitas (y el supervisor) revisen sus pedidos */
 export const HORA_ALERTA_PEDIDOS = { h: 11, m: 30, texto: '11:30 a. m.' }
+
+/** v7.1 · Reclamos: los 4 problemas que puede reportar el comensal y las soluciones que registra el administrador */
+export const CATEGORIAS_RECLAMO = [
+  { k: 'tarde', emoji: '🕐', t: 'Llegó tarde', corto: 'Llegó tarde' },
+  { k: 'frio', emoji: '🥶', t: 'Llegó frío', corto: 'Llegó frío' },
+  { k: 'incompleto', emoji: '📦', t: 'Llegó incompleto', corto: 'Llegó incompleto' },
+  { k: 'otro', emoji: '❓', t: 'Otro problema', corto: 'Otro' },
+] as const
+export const SOLUCIONES_RECLAMO = [
+  { k: 'disculpa', t: 'Disculpa y revisión del caso' },
+  { k: 'beneficio', t: 'Beneficio para próximo pedido' },
+  { k: 'devolucion_parcial', t: 'Devolución parcial' },
+  { k: 'devolucion_total', t: 'Devolución total' },
+  { k: 'otra', t: 'Otra solución' },
+] as const
+/** hora límite de respuesta: el mismo día, antes de las 6:00 p. m. */
+export const HORA_RESPUESTA_RECLAMO = { h: 18, texto: '6:00 p. m.' }

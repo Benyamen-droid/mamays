@@ -80,7 +80,7 @@ export async function notificarSistema(n: { id: string; title: string; body: str
 const IDS_1130 = Array.from({ length: 7 }, (_, i) => 2100 + i)
 /** Canal propio para la alerta de las 11:30: suena y vibra fuerte (patrón largo) aunque el celular esté bloqueado */
 const CANAL_1130 = 'revisar-pedidos'
-export async function programarAlertaRevision(rol: 'mamita' | 'admin' | 'comensal') {
+export async function programarAlertaRevision(rol: 'mamita' | 'comensal') {
   if (!(await preparar())) return
   try {
     await LocalNotifications.createChannel({ id: CANAL_1130, name: 'Revisar pedidos (11:30 a. m.)', description: 'Aviso diario para revisar tus pedidos', importance: 5, visibility: 1, vibration: true, lights: true, lightColor: '#E8137A' }).catch(() => {})
@@ -93,12 +93,18 @@ export async function programarAlertaRevision(rol: 'mamita' | 'admin' | 'comensa
       if (t > ahora + 5000) lista.push({
         id: IDS_1130[k], channelId: CANAL_1130, smallIcon: 'ic_stat_mamays', iconColor: '#E8137A', schedule: { at: new Date(t), allowWhileIdle: true },
         title: '⏰ Son las 11:30 a. m. · ¡Revisa tus pedidos!',
-        body: rol === 'mamita' ? 'Mira los pedidos nuevos, acéptalos y prepara tus platitos a tiempo 🍲' : rol === 'comensal' ? 'Mira cómo va tu almuerzo o pide tu platito casero de hoy 🍲' : 'Revisa los pedidos del día y los pagos por verificar.',
-        extra: { ruta: rol === 'mamita' ? '/mamita/pedidos' : rol === 'comensal' ? '/comensal/pedidos' : '/admin?s=pedidos', alerta1130: true },
+        body: rol === 'mamita' ? 'Mira tus pedidos y decide si sigues recibiendo o cierras por hoy 🍲' : 'Mira cómo va tu almuerzo o pide tu platito casero de hoy 🍲',
+        extra: { ruta: rol === 'mamita' ? '/mamita/pedidos' : '/comensal/pedidos', alerta1130: true },
       })
     }
     if (lista.length) await LocalNotifications.schedule({ notifications: lista })
   } catch { /* sin permiso: queda el aviso dentro de la app */ }
+}
+
+/** v7.2 · la administradora y el repartidor NO reciben la alerta de las 11:30: se borran las que hubiera programadas */
+export async function cancelarAlertaRevision() {
+  if (!(await preparar())) return
+  try { await LocalNotifications.cancel({ notifications: IDS_1130.map((id) => ({ id })) }) } catch { /* */ }
 }
 
 /** Al tocar una notificación que trae una ruta (por ejemplo la de las 11:30), abre esa pantalla de la app */

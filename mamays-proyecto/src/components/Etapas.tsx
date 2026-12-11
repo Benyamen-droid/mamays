@@ -142,7 +142,10 @@ export const COLOR_ETAPA: Record<Etapa, string> = {
 /** Qué ícono le toca a una notificación (por su tipo; si es antigua, por su texto) */
 export function etapaDeAviso(n: Pick<AppNotification, 'title' | 'body'> & { kind?: string }): Etapa {
   const k = n.kind ?? ''
-  if (k === 'llegada') return 'llegada'
+  if (k === 'llegada' || k === 'repartidor_llego') return 'llegada'
+  // v7.1: el pago del delivery y las confirmaciones de entrega tienen su propio ícono (no el de «llegó»)
+  if (k === 'delivery_pagado') return 'aceptado'
+  if (k === 'comensal_recibio' || k === 'mamita_confirmo') return 'entregado'
   if (k.startsWith('estado_')) {
     const s = k.slice(7) as OrderStatus
     if (s === 'listo' && /mesa|te esperamos/i.test(n.title + n.body)) return 'mesa'
